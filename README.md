@@ -54,7 +54,7 @@ advertise a 180-day cache lifetime, so relying on default browser caching would
 exceed the terms' limit. The regional map mounts only when requested. The
 `Map privacy` link opens a factual CARTO data notice alongside the existing ICAW
 policy. Usage totals, account limits, and broader privacy obligations still need
-operator review; this code review does not verify them. `/overlay` is unused
+operator review; this repository does not verify them. `/overlay` is unused
 (owner confirmed September 23, 2026).
 
 ### Usage
