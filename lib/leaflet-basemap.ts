@@ -58,7 +58,7 @@ export function createCartoLeafletLayer(
     },
   });
   const layer = new CartoLayer(url, options);
-  layer.on("tileunload", ({ tile }: { tile: HTMLImageElement }) => {
+  layer.on("tileunload tileabort", ({ tile }: { tile: HTMLImageElement }) => {
     pending.get(tile)?.();
   });
   layer.on("remove", () => {
