@@ -20,6 +20,13 @@ import {
 import HourlyForecast from "@/islands/HourlyForecast.tsx";
 import { isWebGLSupported } from "@/lib/webgl-detect.ts";
 import { LeafletFallbackMap } from "@/components/LeafletFallbackMap.tsx";
+import { MapAttribution } from "@/components/MapAttribution.tsx";
+import {
+  getCartoTiles,
+  isCartoConfigured,
+  transformMapRequest,
+} from "@/lib/basemap.ts";
+import { getBaseMapStyle } from "@/lib/radar-service.ts";
 
 // ============================================================================
 // Interfaces
@@ -117,6 +124,15 @@ function checkWebGL(): boolean {
 export default function RadarMap(
   { latitude, longitude, zoom = 7 }: RadarMapProps,
 ) {
+  if (!isCartoConfigured()) {
+    return (
+      <div class="radar-container map-error" role="status">
+        <h3>Radar map unavailable</h3>
+        <p>The map service is not configured. Please try again later.</p>
+      </div>
+    );
+  }
+
   if (!checkWebGL()) {
     return (
       <LeafletFallbackMap
@@ -664,31 +680,8 @@ function MapLibreRadarMap(
     try {
       map = new maplibregl.Map({
         container: mapContainer.current!,
-        style: {
-          version: 8,
-          glyphs: "https://fonts.openmaptiles.org/{fontstack}/{range}.pbf",
-          sources: {
-            "carto-dark": {
-              type: "raster",
-              tiles: [
-                "https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-                "https://b.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-                "https://c.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-              ],
-              tileSize: 256,
-              attribution: "&copy; CARTO",
-            },
-          },
-          layers: [
-            {
-              id: "carto-dark-layer",
-              type: "raster",
-              source: "carto-dark",
-              minzoom: 0,
-              maxzoom: 19,
-            },
-          ],
-        },
+        style: getBaseMapStyle(),
+        transformRequest: transformMapRequest,
         center: initialCenter,
         zoom: initialZoom,
         attributionControl: false,
@@ -768,11 +761,7 @@ function MapLibreRadarMap(
       // Add labels layer on top of radar (will be above radar frames added later)
       map.addSource("carto-labels", {
         type: "raster",
-        tiles: [
-          "https://a.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}.png",
-          "https://b.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}.png",
-          "https://c.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}.png",
-        ],
+        tiles: getCartoTiles("dark_only_labels"),
         tileSize: 256,
       });
 
@@ -1589,6 +1578,7 @@ function MapLibreRadarMap(
           />
         )}
       </div>
+      <MapAttribution />
 
       {
         /* HOISTED OUT OF THE CHROME WRAPPERS. `.map-chrome--rail` and

@@ -1,0 +1,68 @@
+interface TileCoords {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Leaflet's normal <img> loader cannot override CARTO's 180-day cache header. */
+export function createCartoLeafletLayer(
+  // deno-lint-ignore no-explicit-any
+  L: any,
+  url: string,
+  options: Record<string, unknown>,
+) {
+  const pending = new Map<HTMLImageElement, () => void>();
+  const CartoLayer = L.TileLayer.extend({
+    createTile(
+      this: { getTileUrl(coords: TileCoords): string },
+      coords: TileCoords,
+      done: (error: Error | null, tile: HTMLImageElement) => void,
+    ) {
+      const tile = document.createElement("img");
+      tile.alt = "";
+      const controller = new AbortController();
+      let objectUrl = "";
+      const cleanup = () => {
+        controller.abort();
+        tile.onload = null;
+        tile.onerror = null;
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        pending.delete(tile);
+      };
+      pending.set(tile, cleanup);
+
+      fetch(this.getTileUrl(coords), {
+        cache: "no-store",
+        signal: controller.signal,
+      }).then((response) => {
+        if (!response.ok) throw new Error("Basemap tile unavailable");
+        return response.blob();
+      }).then((blob) => {
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        tile.onload = () => {
+          cleanup();
+          done(null, tile);
+        };
+        tile.onerror = () => {
+          cleanup();
+          done(new Error("Basemap tile could not be decoded"), tile);
+        };
+        tile.src = objectUrl;
+      }).catch(() => {
+        const aborted = controller.signal.aborted;
+        cleanup();
+        if (!aborted) done(new Error("Basemap tile unavailable"), tile);
+      });
+      return tile;
+    },
+  });
+  const layer = new CartoLayer(url, options);
+  layer.on("tileunload", ({ tile }: { tile: HTMLImageElement }) => {
+    pending.get(tile)?.();
+  });
+  layer.on("remove", () => {
+    for (const cleanup of pending.values()) cleanup();
+  });
+  return layer;
+}

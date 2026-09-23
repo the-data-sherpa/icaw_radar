@@ -1,3 +1,5 @@
+import { CARTO_ATTRIBUTION, getCartoTiles } from "./basemap.ts";
+
 // IEM NEXRAD tile URL suffixes for time offsets
 // Each suffix represents a 5-minute interval going back in time
 const RADAR_SUFFIXES = [
@@ -57,16 +59,13 @@ export function getRadarTileUrl(
 export function getBaseMapStyle(): object {
   return {
     version: 8,
+    glyphs: "https://fonts.openmaptiles.org/{fontstack}/{range}.pbf",
     sources: {
       "carto-dark": {
         type: "raster",
-        tiles: [
-          "https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-          "https://b.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-          "https://c.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-        ],
+        tiles: getCartoTiles("dark_nolabels"),
         tileSize: 256,
-        attribution: "&copy; CARTO",
+        attribution: CARTO_ATTRIBUTION,
       },
     },
     layers: [

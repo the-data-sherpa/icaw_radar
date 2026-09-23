@@ -216,6 +216,23 @@ body {
   height: 100%;
 }
 
+.map-attribution {
+  position: absolute;
+  bottom: 0;
+  left: 8px;
+  z-index: 160;
+  padding: 0 4px;
+  max-width: calc(100% - 16px);
+  background: rgba(0, 0, 0, 0.95);
+  color: #eee;
+  font: 12px/1.25 sans-serif;
+}
+
+.map-attribution a {
+  color: inherit;
+  text-decoration: underline;
+}
+
 /* Layer Loading Overlay */
 .layer-loading-overlay {
   position: absolute;

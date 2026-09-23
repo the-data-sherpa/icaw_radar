@@ -12,6 +12,9 @@ import { LegendSheet } from "@/components/LegendSheet.tsx";
 import { WindField } from "@/components/WindField.tsx";
 import { LightningOverlay } from "@/components/LightningOverlay.tsx";
 import HourlyForecast from "@/islands/HourlyForecast.tsx";
+import { MapAttribution } from "./MapAttribution.tsx";
+import { CARTO_ATTRIBUTION, getCartoTileUrl } from "@/lib/basemap.ts";
+import { createCartoLeafletLayer } from "@/lib/leaflet-basemap.ts";
 
 // ============================================================================
 // Types
@@ -457,14 +460,16 @@ export function LeafletFallbackMap(
     });
 
     // Dark basemap
-    L.tileLayer(
-      "https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-      { subdomains: "abc", maxZoom: 19 },
+    createCartoLeafletLayer(
+      L,
+      getCartoTileUrl("dark_nolabels", "{s}"),
+      { subdomains: "abc", maxZoom: 19, attribution: CARTO_ATTRIBUTION },
     ).addTo(map);
 
     // Labels on top (high zIndex)
-    L.tileLayer(
-      "https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}.png",
+    createCartoLeafletLayer(
+      L,
+      getCartoTileUrl("dark_only_labels", "{s}"),
       { subdomains: "abc", maxZoom: 19, pane: "overlayPane" },
     ).addTo(map);
 
@@ -1037,6 +1042,7 @@ export function LeafletFallbackMap(
           />
         )}
       </div>
+      <MapAttribution />
     </div>
   );
 }

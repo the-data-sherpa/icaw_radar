@@ -39,6 +39,9 @@ jobs:
       - name: Check
         run: deno task check
 
+      - name: Test
+        run: deno task test
+
       # Same command Netlify runs, so a red build here means a red deploy there.
       - name: Build
         run: deno task build

@@ -1,4 +1,7 @@
 import { useEffect, useRef } from "preact/hooks";
+import { MapAttribution } from "./MapAttribution.tsx";
+import { getCartoTiles, transformMapRequest } from "@/lib/basemap.ts";
+import { getBaseMapStyle } from "@/lib/radar-service.ts";
 
 interface MiniMapProps {
   latitude: number;
@@ -38,25 +41,8 @@ export function MiniMap(
     // Create mini map with wider zoom
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: {
-        version: 8,
-        sources: {
-          "carto-dark": {
-            type: "raster",
-            tiles: [
-              "https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}.png",
-            ],
-            tileSize: 256,
-          },
-        },
-        layers: [
-          {
-            id: "carto-dark-layer",
-            type: "raster",
-            source: "carto-dark",
-          },
-        ],
-      },
+      style: getBaseMapStyle(),
+      transformRequest: transformMapRequest,
       center: [longitude, latitude],
       zoom: 5, // Wide regional view
       interactive: false, // No interaction
@@ -83,9 +69,7 @@ export function MiniMap(
       // Add labels on top
       map.addSource("labels", {
         type: "raster",
-        tiles: [
-          "https://a.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}.png",
-        ],
+        tiles: getCartoTiles("dark_only_labels"),
         tileSize: 256,
       });
 
@@ -195,6 +179,7 @@ export function MiniMap(
         )}
       </div>
       <div ref={containerRef} class="mini-map" />
+      <MapAttribution showPrivacy={false} />
     </div>
   );
 }

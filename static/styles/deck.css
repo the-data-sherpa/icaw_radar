@@ -90,9 +90,9 @@ html.web {
                             + timeline row + 10px pad)
        + 8px flex gap
        + .deck-legend-chip   44px
-       + 8px bottom padding
-     = ~178 -> 190px with headroom for a wrapped speed control. */
-  --deck-rail-offset: 190px;
+       + 26px bottom padding (reserves space for map attribution)
+     = ~196 -> 208px with headroom for a wrapped speed control. */
+  --deck-rail-offset: 208px;
 }
 
 /* ...and the hourly strip adds ~120px when it is on. It is CONDITIONALLY
@@ -103,13 +103,13 @@ html.web {
    that writes --deck-rail-offset as an inline style on <html>, that inline
    style wins over this rule, which is the correct precedence. */
 html.web:has(.hourly-forecast) {
-  --deck-rail-offset: 310px;
+  --deck-rail-offset: 328px;
 }
 
 /* No :has() (pre-2023 engines): assume the tall stack rather than overlap. */
 @supports not selector(:has(*)) {
   html.web {
-    --deck-rail-offset: 310px;
+    --deck-rail-offset: 328px;
   }
 }
 
@@ -449,6 +449,7 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
   }
 
   html.web .deck-sheet,
+  html.web .radar-container > .map-attribution,
   html.web .map-chrome--bottom,
   html.web .map-chrome--rail {
     transition: none;
@@ -555,7 +556,7 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
     position: fixed;
     inset-inline: 0;
     inset-block-end: 0;
-    padding: 0 var(--safe-r) 8px var(--safe-l);
+    padding: 0 var(--safe-r) 26px var(--safe-l);
     z-index: 500;
     translate: 0 calc(-1 * var(--deck-detent));
     transition: translate var(--deck-dur) var(--deck-ease);
@@ -564,6 +565,20 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
 
   html.web .map-chrome--bottom > * {
     pointer-events: auto;
+  }
+
+  /* Outside the chrome wrappers so FULL cannot hide map attribution. */
+  html.web .radar-container > .map-attribution {
+    position: fixed;
+    left: var(--safe-l);
+    bottom: calc(var(--deck-detent) + 2px);
+    z-index: 570;
+    transition: bottom var(--deck-dur) var(--deck-ease);
+  }
+
+  /* The remaining map strip must fit the status row and attribution. */
+  html.web[data-detent="full"] .map-chrome--top .layer-control {
+    display: none;
   }
 
   /* At FULL the map is a 12svh sliver; hide the chrome rather than stack it
@@ -1527,6 +1542,15 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
 /* Rotating a phone to see more radar must not be punished: a 26svh bottom
    sheet on a 390px-tall viewport would leave ~290px of map. */
 @media (max-height: 32rem) and (orientation: landscape) {
+  html.web .radar-container > .map-attribution {
+    bottom: calc(var(--safe-b) + 2px);
+    max-width: calc(100vw - min(380px, 46vw) - var(--safe-l) - 16px);
+  }
+
+  html.web[data-detent="full"] .map-chrome--top .layer-control {
+    display: flex;
+  }
+
   html.web .deck-sheet {
     inset: 0 0 0 auto;
     width: min(380px, 46vw);
