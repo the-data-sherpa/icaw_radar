@@ -57,6 +57,39 @@ policy. Usage totals, account limits, and broader privacy obligations still need
 operator review; this repository does not verify them. `/overlay` is unused
 (owner confirmed September 23, 2026).
 
+### Radar status and troubleshooting
+
+On the public radar, open **Alerts** to see county bulletins, including ones
+without a map outline. **Data status · this tab** shows the most recent checks,
+observation times when available, request durations, tile failures and
+recoveries. These diagnostics reset on reload and stay in the browser. Use
+**Retry** beside an affected feed to check it again.
+
+Radar times are estimated from the tile service's five-minute offsets. The map
+checks whether visible tiles loaded. That check cannot establish the scan time
+or tell whether a successfully delivered transparent image is accurate. The
+county list and the map share a statewide NWS snapshot. The map draws available
+polygons across the state, while the list covers Iredell County.
+
+Run `deno task test` for feed, time, tile and playback regression tests. Run
+`deno task check` for formatting, lint, types and responsive CSS scope.
+
+### Satellite lightning
+
+Enable **Lightning** in Layers. The public map and OBS view use the
+[NOAA GOES-19 Geostationary Lightning Mapper](https://registry.opendata.aws/noaa-goes/).
+Dots represent approximate satellite flash centers, including in-cloud activity.
+They do not identify ground impacts. The count covers 100 miles around the
+configured center for the last 15 minutes, regardless of map zoom. Colors show
+age, and the timestamp gives the last observation interval in Eastern time.
+
+While enabled, the browser requests `/api/lightning` every 30 seconds. The
+server shares in-flight reads and caches decoded 20-second files within each
+running instance. No API key is required. Missing intervals or a delay over 90
+seconds mark the count as partial. The endpoint returns 503 if no recent files
+decode or the newest data is over three minutes old. The map labels retained
+points as last known and drops them as they age out.
+
 ### Usage
 
 Make sure to install Deno:

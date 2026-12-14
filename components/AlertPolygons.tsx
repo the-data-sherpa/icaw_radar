@@ -1,5 +1,7 @@
+import { eastern, record, zones } from "@/lib/feeds.ts";
+import type { AlertGeoProperties as Properties } from "@/lib/alert-geo-service.ts";
 import { useSignal } from "@preact/signals";
-import { useEffect } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 
 interface AlertPolygonsProps {
   // deno-lint-ignore no-explicit-any
@@ -17,131 +19,45 @@ const LABEL_LAYER = "alert-polygons-label";
  * condition in static/styles/deck.css, which is what actually docks the popup. */
 const DECK_QUERY = "(max-width: 63.999rem)";
 
-/** Formats an ISO expiry string for display in popups. */
-function formatExpiry(expires: string): string {
-  if (!expires) return "";
-  const date = new Date(expires);
-  return date.toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  });
+type Point = { x: number; y: number };
+type Hit = {
+  features?: { properties: Properties }[];
+  point: Point;
+  lngLat: { lng: number; lat: number };
+};
+const empty = { type: "FeatureCollection", features: [] };
+function id(p: Properties) {
+  return p.id || p.headline + p.expires;
+}
+function hits(e: Hit) {
+  return [
+    ...new Map((e.features ?? []).map(({ properties: p }) => [id(p), p]))
+      .values(),
+  ];
 }
 
-/**
- * Renders NWS alert polygons on a MapLibre map.
- * Follows the StormReports component pattern: props-driven visibility, polling, click popups.
- */
 export function AlertPolygons({ map, visible }: AlertPolygonsProps) {
-  // Capability gates, read once. These are orthogonal:
-  //  - `hoverCapable` decides whether the follow-the-cursor tooltip exists at
-  //    all. iOS Safari synthesises ONE mousemove on first tap and never fires
-  //    mouseleave, which pins a tooltip over the map with no way to dismiss it.
-  //  - `coarse` decides whether alerts get an always-on map label. Touch users
-  //    lose the hover tooltip, so the polygon has to identify itself. Gating on
-  //    `coarse` (not on `!hoverCapable`) keeps the label OFF the OBS capture
-  //    and off the desktop site, which must stay pixel-identical.
-  const hoverCapable =
-    globalThis.matchMedia?.("(hover: hover) and (pointer: fine)").matches ??
-      true;
-  const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;
-
-  // Docking the click popup is a LAYOUT decision, so it is keyed on the same
-  // condition as the CSS that implements it (deck.css `@media (max-width:
-  // 63.999rem)`), NOT on `(pointer: coarse)`. An iPad in landscape is coarse at
-  // 1024px, where the deck rules are off; anchoring to "dock" there would strip
-  // the inline left/top and drop the card at an arbitrary static offset inside
-  // .radar-container. Held in a signal because it must survive a resize/rotate.
+  const selected = useSignal<{ ids: string[]; anchor: Hit["lngLat"] } | null>(
+    null,
+  );
+  const hover = useSignal<
+    { names: string; point: Point; color: string } | null
+  >(null);
+  const tooltip = useRef<HTMLDivElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const data = zones.data.value;
+  const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches;
   const dock = useSignal(globalThis.matchMedia?.(DECK_QUERY).matches ?? false);
-
-  // deno-lint-ignore no-explicit-any
-  const geojson = useSignal<any>(null);
-  const activePopup = useSignal<
-    {
-      event: string;
-      headline: string;
-      color: string;
-      areaDesc: string;
-      expires: string;
-      x: number;
-      y: number;
-    } | null
-  >(null);
-
-  const hoverTooltip = useSignal<
-    {
-      event: string;
-      color: string;
-      x: number;
-      y: number;
-    } | null
-  >(null);
-
-  /** Keeps a floating popup inside the map container. */
-  function clampPoint(x: number, y: number): { x: number; y: number } {
-    const rect = map?.getCanvas?.()?.getBoundingClientRect?.();
-    if (!rect) return { x, y };
-    const halfWidth = 150; // .alert-popup is 300px wide
-    return {
-      x: Math.min(Math.max(x, halfWidth + 8), rect.width - halfWidth - 8),
-      y: Math.min(Math.max(y, 24), rect.height - 8),
-    };
-  }
-
-  // Track the deck breakpoint so the popup re-anchors on resize/rotate.
   useEffect(() => {
-    const mq = globalThis.matchMedia?.(DECK_QUERY);
-    if (!mq) return;
-    dock.value = mq.matches;
-    const onChange = (e: MediaQueryListEvent) => {
-      dock.value = e.matches;
-    };
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    const mq = matchMedia(DECK_QUERY);
+    const resize = () => dock.value = mq.matches;
+    mq.addEventListener("change", resize);
+    return () => mq.removeEventListener("change", resize);
   }, []);
-
-  // Poll /api/alerts/geo every 30 seconds
+  // The parent mounts this component after style initialization. Tile loads and
+  // camera transitions do not invalidate the style or the delegated listeners.
   useEffect(() => {
-    async function fetchAlerts() {
-      try {
-        const response = await fetch("/api/alerts/geo");
-        const data = await response.json();
-        geojson.value = data;
-      } catch (e) {
-        console.error("Failed to fetch alert polygons:", e);
-        geojson.value = { type: "FeatureCollection", features: [] };
-      }
-    }
-
-    fetchAlerts();
-    const interval = setInterval(fetchAlerts, 30_000);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Add/update map layers when data or visibility changes
-  useEffect(() => {
-    if (!map || !map.loaded()) return;
-
-    // Clean up existing layers/source
-    for (
-      const layerId of [LABEL_LAYER, DASH_LAYER, OUTLINE_LAYER, FILL_LAYER]
-    ) {
-      if (map.getLayer(layerId)) map.removeLayer(layerId);
-    }
-    if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
-
-    if (!visible || !geojson.value || geojson.value.features.length === 0) {
-      return;
-    }
-
-    // Add GeoJSON source
-    map.addSource(SOURCE_ID, {
-      type: "geojson",
-      data: geojson.value,
-    });
-
+    map.addSource(SOURCE_ID, { type: "geojson", data: empty });
     // Semi-transparent fill — lighter for watches, heavier for warnings
     map.addLayer(
       {
@@ -214,147 +130,175 @@ export function AlertPolygons({ map, visible }: AlertPolygonsProps) {
       });
     }
 
-    // Click handler for popups
-    const handleClick = (
-      e: {
-        // deno-lint-ignore no-explicit-any
-        features?: any[];
-        lngLat: { lng: number; lat: number };
-      },
-    ) => {
-      if (!e.features || e.features.length === 0) return;
-      const props = e.features[0].properties;
-      const point = map.project([e.lngLat.lng, e.lngLat.lat]);
-      activePopup.value = {
-        event: props.event,
-        headline: props.headline,
-        color: props.color,
-        areaDesc: props.areaDesc,
-        expires: props.expires,
-        ...clampPoint(point.x, point.y),
-      };
+    const click = (e: Hit) => {
+      const features = map.queryRenderedFeatures(e.point, {
+        layers: [FILL_LAYER],
+      });
+      const ids = hits({ ...e, features }).map(id);
+      selected.value = ids.length ? { ids, anchor: e.lngLat } : null;
+      leave();
     };
-
-    map.on("click", FILL_LAYER, handleClick);
-
-    // Hover tooltip with alert name — POINTER-GATED, see `hoverCapable`.
-    const onMouseMove = (
-      e: {
-        // deno-lint-ignore no-explicit-any
-        features?: any[];
-        lngLat: { lng: number; lat: number };
-      },
-    ) => {
-      if (!e.features || e.features.length === 0) return;
+    const move = (e: Hit) => {
+      if (!matchMedia("(any-hover: hover)").matches) return;
+      const matches = hits(e);
+      if (!matches.length) return;
       map.getCanvas().style.cursor = "pointer";
-      const props = e.features[0].properties;
-      const point = map.project([e.lngLat.lng, e.lngLat.lat]);
-      hoverTooltip.value = {
-        event: props.event,
-        color: props.color,
-        x: point.x,
-        y: point.y,
+      hover.value = {
+        names: matches.map((p) => p.event).join(" · "),
+        color: matches[0].color,
+        point: e.point,
       };
     };
-    const onLeave = () => {
+    const leave = () => {
       map.getCanvas().style.cursor = "";
-      hoverTooltip.value = null;
+      hover.value = null;
     };
-    if (hoverCapable) {
-      map.on("mousemove", FILL_LAYER, onMouseMove);
-      map.on("mouseleave", FILL_LAYER, onLeave);
-    }
-
+    map.on("click", click);
+    map.on("mousemove", FILL_LAYER, move);
+    map.on("mouseleave", FILL_LAYER, leave);
+    map.on("movestart", leave);
     return () => {
-      if (map.getLayer(FILL_LAYER)) {
-        map.off("click", FILL_LAYER, handleClick);
-        if (hoverCapable) {
-          map.off("mousemove", FILL_LAYER, onMouseMove);
-          map.off("mouseleave", FILL_LAYER, onLeave);
-        }
-      }
+      map.off("click", click);
+      map.off("mousemove", FILL_LAYER, move);
+      map.off("mouseleave", FILL_LAYER, leave);
+      map.off("movestart", leave);
+      if (!map.getStyle()) return;
+      for (
+        const layer of [LABEL_LAYER, DASH_LAYER, OUTLINE_LAYER, FILL_LAYER]
+      ) if (map.getLayer(layer)) map.removeLayer(layer);
+      if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
     };
-  }, [map, visible, geojson.value]);
-
-  // Close popup when clicking elsewhere. Querying the rendered features is
-  // order-independent; relying on which listener happens to be registered last
-  // is not.
-  useEffect(() => {
-    if (!map) return;
-    const handleMapClick = (e: { point: { x: number; y: number } }) => {
-      if (map.getLayer(FILL_LAYER)) {
-        const hits = map.queryRenderedFeatures(e.point, {
-          layers: [FILL_LAYER],
-        });
-        if (hits.length > 0) return;
-      }
-      activePopup.value = null;
-    };
-    map.on("click", handleMapClick);
-    return () => map.off("click", handleMapClick);
   }, [map]);
-
+  useEffect(() => {
+    const source = map.getSource(SOURCE_ID);
+    if (!source) return;
+    const start = Date.now();
+    const ready = (e: { sourceId: string; isSourceLoaded: boolean }) => {
+      if (e.sourceId !== SOURCE_ID || !e.isSourceLoaded) return;
+      map.off("sourcedata", ready);
+      if (visible && data) {
+        record(
+          "Interactive zones",
+          data.features.length + " polygons",
+          start,
+          Date.now(),
+        );
+      }
+    };
+    map.on("sourcedata", ready);
+    source.setData(visible && data ? data : empty);
+    hover.value = null;
+    map.getCanvas().style.cursor = "";
+    if (
+      !visible ||
+      !data?.features.some((f) =>
+        selected.peek()?.ids.includes(id(f.properties))
+      )
+    ) selected.value = null;
+    return () => {
+      map.off("sourcedata", ready);
+    };
+  }, [map, visible, data]);
+  const selection = selected.value;
+  const matches =
+    data?.features.filter((f) => selection?.ids.includes(id(f.properties))) ??
+      [];
+  useLayoutEffect(() => {
+    const el = popup.current;
+    if (!el || !selection) return;
+    const position = () => {
+      if (dock.value) {
+        el.style.left = "";
+        el.style.top = "";
+        return;
+      }
+      const { x, y } = map.project(selection.anchor);
+      const { width, height } = map.getCanvas().getBoundingClientRect();
+      if (x < 0 || x > width || y < 0 || y > height) {
+        selected.value = null;
+        return;
+      }
+      const left = Math.max(
+        8,
+        Math.min(x - el.offsetWidth / 2, width - el.offsetWidth - 8),
+      );
+      const top = y > el.offsetHeight + 12 ? y - el.offsetHeight - 10 : y + 10;
+      const clamped = Math.max(8, Math.min(top, height - el.offsetHeight - 8));
+      // Keep the close button clear of the fixed county alert control.
+      const county = document.querySelector(".county-alerts")
+        ?.getBoundingClientRect();
+      const right = map.getCanvas().getBoundingClientRect().right;
+      el.style.left = (county && clamped < county.bottom
+        ? Math.min(left, width - (right - county.left) - el.offsetWidth - 8)
+        : left) + "px";
+      el.style.top = clamped + "px";
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        selected.value = null;
+      }
+    };
+    position();
+    map.on("move", position);
+    map.on("resize", position);
+    document.addEventListener("keydown", key);
+    return () => {
+      map.off("move", position);
+      map.off("resize", position);
+      document.removeEventListener("keydown", key);
+    };
+  }, [selection, data, dock.value, map]);
+  const tip = hover.value;
+  useLayoutEffect(() => {
+    const el = tooltip.current;
+    if (!el || !tip) return;
+    const { width, height } = map.getCanvas().getBoundingClientRect();
+    const x = tip.point.x - el.offsetWidth / 2;
+    const y = tip.point.y > el.offsetHeight + 12
+      ? tip.point.y - el.offsetHeight - 8
+      : tip.point.y + 12;
+    el.style.left = Math.max(6, Math.min(x, width - el.offsetWidth - 6)) + "px";
+    el.style.top = Math.max(6, Math.min(y, height - el.offsetHeight - 6)) +
+      "px";
+  }, [tip, map]);
+  if (!visible) return null;
   return (
     <>
-      {/* Hover tooltip - lightweight label that follows cursor */}
-      {hoverCapable && hoverTooltip.value && !activePopup.value && (
+      {tip && !selection && (
         <div
           class="alert-tooltip"
-          style={{
-            position: "absolute",
-            left: `${hoverTooltip.value.x}px`,
-            top: `${hoverTooltip.value.y - 8}px`,
-            transform: "translate(-50%, -100%)",
-            zIndex: 199,
-          }}
+          ref={tooltip}
         >
-          <span
-            class="alert-tooltip-dot"
-            style={{ background: hoverTooltip.value.color }}
-          />
-          {hoverTooltip.value.event}
+          <span class="alert-tooltip-dot" style={{ background: tip.color }} />
+          {tip.names}
         </div>
       )}
-
-      {/* Click popup - full detail card */}
-      {activePopup.value && (() => {
-        const { event, headline, color, areaDesc, expires, x, y } = activePopup
-          .value!;
-        return (
-          <div
-            class="alert-popup"
-            data-anchor={dock.value ? "dock" : "float"}
-            style={dock.value ? undefined : {
-              position: "absolute",
-              left: `${x}px`,
-              top: `${y - 10}px`,
-              transform: "translate(-50%, -100%)",
-              zIndex: 200,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div class="popup-arrow" />
-            <div class="alert-popup-event" style={{ color }}>
-              {event}
-            </div>
-            <div class="alert-popup-headline">{headline}</div>
-            {areaDesc && <div class="alert-popup-area">{areaDesc}</div>}
-            {expires && (
+      {matches.length > 0 && (
+        <div
+          class="alert-popup"
+          data-anchor={dock.value ? "dock" : "float"}
+          ref={popup}
+        >
+          {matches.map(({ properties: a }) => (
+            <div key={id(a)}>
+              <div class="alert-popup-event">{a.event}</div>
+              <div class="alert-popup-headline">{a.headline}</div>
+              <div class="alert-popup-area">{a.areaDesc}</div>
               <div class="alert-popup-expires">
-                Expires: {formatExpiry(expires)}
+                Expires {eastern(a.expires, true)} ET
               </div>
-            )}
-            <button
-              type="button"
-              class="popup-close"
-              onClick={() => (activePopup.value = null)}
-              aria-label="Close alert details"
-            >
-              x
-            </button>
-          </div>
-        );
-      })()}
+            </div>
+          ))}
+          <button
+            class="popup-close"
+            type="button"
+            onClick={() => selected.value = null}
+            aria-label="Close alert details"
+          >
+            ×
+          </button>
+        </div>
+      )}
     </>
   );
 }

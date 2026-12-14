@@ -11,8 +11,28 @@ export function createCartoLeafletLayer(
   url: string,
   options: Record<string, unknown>,
 ) {
+  return createTiles(L, url, options, "no-store");
+}
+
+// A server can return a decodable placeholder image with HTTP 404 or 503.
+// Check status before Leaflet marks a weather tile as delivered.
+export function createWeatherLayer(
+  // deno-lint-ignore no-explicit-any
+  L: any,
+  url: string,
+  options: Record<string, unknown>,
+) {
+  return createTiles(L, url, options, "default");
+}
+function createTiles(
+  // deno-lint-ignore no-explicit-any
+  L: any,
+  url: string,
+  options: Record<string, unknown>,
+  cache: RequestCache,
+) {
   const pending = new Map<HTMLImageElement, () => void>();
-  const CartoLayer = L.TileLayer.extend({
+  const TileLayer = L.TileLayer.extend({
     createTile(
       this: { getTileUrl(coords: TileCoords): string },
       coords: TileCoords,
@@ -32,10 +52,10 @@ export function createCartoLeafletLayer(
       pending.set(tile, cleanup);
 
       fetch(this.getTileUrl(coords), {
-        cache: "no-store",
+        cache,
         signal: controller.signal,
       }).then((response) => {
-        if (!response.ok) throw new Error("Basemap tile unavailable");
+        if (!response.ok) throw new Error("Map tile unavailable");
         return response.blob();
       }).then((blob) => {
         if (controller.signal.aborted) return;
@@ -46,18 +66,18 @@ export function createCartoLeafletLayer(
         };
         tile.onerror = () => {
           cleanup();
-          done(new Error("Basemap tile could not be decoded"), tile);
+          done(new Error("Map tile could not be decoded"), tile);
         };
         tile.src = objectUrl;
       }).catch(() => {
         const aborted = controller.signal.aborted;
         cleanup();
-        if (!aborted) done(new Error("Basemap tile unavailable"), tile);
+        if (!aborted) done(new Error("Map tile unavailable"), tile);
       });
       return tile;
     },
   });
-  const layer = new CartoLayer(url, options);
+  const layer = new TileLayer(url, options);
   layer.on("tileunload tileabort", ({ tile }: { tile: HTMLImageElement }) => {
     pending.get(tile)?.();
   });

@@ -28,7 +28,7 @@ export default define.page(async function OverlayPage() {
         longitude={config.location.longitude}
       />
       <AlertBanner />
-      <AlertOverlay />
+      <AlertOverlay broadcast />
       <ThemeController
         latitude={config.location.latitude}
         longitude={config.location.longitude}

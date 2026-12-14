@@ -17,6 +17,7 @@ interface StormReportsProps {
   // deno-lint-ignore no-explicit-any
   map: any;
   visible: boolean;
+  reports: StormReport[];
 }
 
 // Report type styling configuration
@@ -48,8 +49,7 @@ const REPORT_CONFIG = {
   },
 };
 
-export function StormReports({ map, visible }: StormReportsProps) {
-  const reports = useSignal<StormReport[]>([]);
+export function StormReports({ map, visible, reports }: StormReportsProps) {
   const activePopup = useSignal<
     { report: StormReport; x: number; y: number } | null
   >(null);
@@ -72,28 +72,10 @@ export function StormReports({ map, visible }: StormReportsProps) {
     };
   }
 
-  // Fetch storm reports
-  useEffect(() => {
-    async function fetchReports() {
-      try {
-        const response = await fetch("/api/storm-reports");
-        const data = await response.json();
-        reports.value = data;
-      } catch (e) {
-        console.error("Failed to fetch storm reports:", e);
-        reports.value = [];
-      }
-    }
-
-    fetchReports();
-    // Refresh every 5 minutes
-    const interval = setInterval(fetchReports, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, []);
-
   // Add/update map layers when reports or visibility changes
   useEffect(() => {
-    if (!map || !map.loaded()) return;
+    if (!map) return;
+    activePopup.value = null;
 
     const sourceId = "storm-reports-source";
     const layerId = "storm-reports-layer";
@@ -110,12 +92,12 @@ export function StormReports({ map, visible }: StormReportsProps) {
       map.removeSource(sourceId);
     }
 
-    if (!visible || reports.value.length === 0) return;
+    if (!visible || reports.length === 0) return;
 
     // Create GeoJSON from reports
     const geojson = {
       type: "FeatureCollection",
-      features: reports.value.map((report, index) => ({
+      features: reports.map((report, index) => ({
         type: "Feature",
         id: index,
         properties: {
@@ -184,58 +166,52 @@ export function StormReports({ map, visible }: StormReportsProps) {
     });
 
     // Handle click events
-    map.on(
-      "click",
-      hitLayerId,
-      (
-        e: {
-          features?: { properties: Record<string, unknown> }[];
-          lngLat: { lng: number; lat: number };
-        },
-      ) => {
-        if (!e.features || e.features.length === 0) return;
-
-        const feature = e.features[0];
-        const props = feature.properties;
-
-        const report: StormReport = {
-          type: props.type as StormReport["type"],
-          lat: e.lngLat.lat,
-          lon: e.lngLat.lng,
-          time: props.time as string,
-          magnitude: props.magnitude as string | null,
-          remarks: props.remarks as string,
-          city: props.city as string | null,
-          county: props.county as string | null,
-          state: props.state as string | null,
-        };
-
-        const point = map.project([e.lngLat.lng, e.lngLat.lat]);
-        activePopup.value = clampPopup({
-          report,
-          x: point.x,
-          y: point.y,
-        });
+    const click = (
+      e: {
+        features?: { properties: Record<string, unknown> }[];
+        lngLat: { lng: number; lat: number };
       },
-    );
+    ) => {
+      if (!e.features || e.features.length === 0) return;
 
-    // Change cursor on hover
-    map.on("mouseenter", hitLayerId, () => {
-      map.getCanvas().style.cursor = "pointer";
-    });
+      const feature = e.features[0];
+      const props = feature.properties;
 
-    map.on("mouseleave", hitLayerId, () => {
-      map.getCanvas().style.cursor = "";
-    });
+      const report: StormReport = {
+        type: props.type as StormReport["type"],
+        lat: e.lngLat.lat,
+        lon: e.lngLat.lng,
+        time: props.time as string,
+        magnitude: props.magnitude as string | null,
+        remarks: props.remarks as string,
+        city: props.city as string | null,
+        county: props.county as string | null,
+        state: props.state as string | null,
+      };
 
-    return () => {
-      if (map.getLayer(hitLayerId)) {
-        map.off("click", hitLayerId);
-        map.off("mouseenter", hitLayerId);
-        map.off("mouseleave", hitLayerId);
-      }
+      const point = map.project([e.lngLat.lng, e.lngLat.lat]);
+      activePopup.value = clampPopup({
+        report,
+        x: point.x,
+        y: point.y,
+      });
     };
-  }, [map, visible, reports.value]);
+    map.on("click", hitLayerId, click);
+    // Change cursor on hover
+    const enter = () => {
+      map.getCanvas().style.cursor = "pointer";
+    };
+    const leave = () => {
+      map.getCanvas().style.cursor = "";
+    };
+    map.on("mouseenter", hitLayerId, enter);
+    map.on("mouseleave", hitLayerId, leave);
+    return () => {
+      map.off("click", hitLayerId, click);
+      map.off("mouseenter", hitLayerId, enter);
+      map.off("mouseleave", hitLayerId, leave);
+    };
+  }, [map, visible, reports]);
 
   // Re-project the popup while the map moves so it stays attached to its
   // report instead of drifting off during a pan/inertia flick.

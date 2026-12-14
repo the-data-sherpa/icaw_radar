@@ -36,22 +36,29 @@ function getWeatherInfo(code: number): { icon: string; conditions: string } {
   return WEATHER_CODES[code] || { icon: "unknown", conditions: "Unknown" };
 }
 
-function formatHour(isoString: string): string {
-  const date = new Date(isoString);
-  const hours = date.getHours();
-  if (hours === 0) return "12 AM";
-  if (hours === 12) return "12 PM";
-  if (hours < 12) return `${hours} AM`;
-  return `${hours - 12} PM`;
-}
-
-interface HourlyData {
-  hour: string;
-  temp: number;
-  precipChance: number;
-  icon: string;
-  conditions: string;
-  isNow: boolean;
+const east = "America/New_York";
+export function forecastHours(times: number[], now = Date.now()) {
+  const start = times.findLastIndex((t) => t * 1000 <= now);
+  if (start < 0 || now - times[start] * 1000 >= 3600000) {
+    throw Error("Forecast out of date");
+  }
+  const clock = new Intl.DateTimeFormat("en-US", {
+    timeZone: east,
+    hour: "numeric",
+  });
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone: east,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  return times.slice(start, start + 24).map((t, index) => ({
+    i: start + index,
+    hour: clock.format(t * 1000),
+    day: day.format(t * 1000),
+    isNow: index === 0,
+    timestamp: t * 1000,
+  }));
 }
 
 export async function handler(req: Request): Promise<Response> {
@@ -75,9 +82,12 @@ export async function handler(req: Request): Promise<Response> {
     );
     apiUrl.searchParams.set("temperature_unit", "fahrenheit");
     apiUrl.searchParams.set("timezone", "America/New_York");
-    apiUrl.searchParams.set("forecast_days", "2");
+    apiUrl.searchParams.set("forecast_days", "3");
+    apiUrl.searchParams.set("timeformat", "unixtime");
 
-    const response = await fetch(apiUrl.toString());
+    const response = await fetch(apiUrl.toString(), {
+      signal: AbortSignal.timeout(8000),
+    });
     if (!response.ok) {
       throw new Error(`Open-Meteo API error: ${response.status}`);
     }
@@ -89,41 +99,19 @@ export async function handler(req: Request): Promise<Response> {
       throw new Error("Invalid API response format");
     }
 
-    // Find current hour index
-    const now = new Date();
-    const currentHourStr = now.toISOString().slice(0, 13); // "2024-01-25T14"
-    let startIndex = hourly.time.findIndex((t: string) =>
-      t.startsWith(currentHourStr)
-    );
-
-    // If exact match not found, find closest hour
-    if (startIndex === -1) {
-      startIndex = hourly.time.findIndex((t: string) => new Date(t) >= now);
-      if (startIndex === -1) startIndex = 0;
-    }
-
-    // Get next 24 hours
-    const hourlyData: HourlyData[] = [];
-    for (
-      let i = startIndex;
-      i < Math.min(startIndex + 24, hourly.time.length);
-      i++
-    ) {
-      const weatherInfo = getWeatherInfo(hourly.weather_code[i]);
-      hourlyData.push({
-        hour: formatHour(hourly.time[i]),
-        temp: Math.round(hourly.temperature_2m[i]),
-        precipChance: hourly.precipitation_probability[i] || 0,
-        icon: weatherInfo.icon,
-        conditions: weatherInfo.conditions,
-        isNow: i === startIndex,
-      });
-    }
-
+    const hourlyData = forecastHours(hourly.time).map(({ i, ...time }) => {
+      const temp = hourly.temperature_2m[i];
+      return {
+        ...time,
+        ...getWeatherInfo(hourly.weather_code[i]),
+        temp: Number.isFinite(temp) ? Math.round(temp) : null,
+        precipChance: hourly.precipitation_probability[i] ?? null,
+      };
+    });
     return new Response(JSON.stringify(hourlyData), {
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=300", // Cache for 5 minutes
+        "Cache-Control": "no-store",
       },
     });
   } catch (error) {

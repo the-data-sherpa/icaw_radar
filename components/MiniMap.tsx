@@ -1,3 +1,6 @@
+import { useSignal } from "@preact/signals";
+import { type Coverage, regionalStatus, trackTiles } from "@/lib/imagery.ts";
+import { record } from "@/lib/feeds.ts";
 import { useEffect, useRef } from "preact/hooks";
 import { MapAttribution } from "./MapAttribution.tsx";
 import { getCartoTiles, transformMapRequest } from "@/lib/basemap.ts";
@@ -17,6 +20,7 @@ type MapLibreMap = any;
 export function MiniMap(
   { latitude, longitude, mainMapBounds, isVisible, onClose }: MiniMapProps,
 ) {
+  const retry = useSignal(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap>(null);
 
@@ -39,17 +43,53 @@ export function MiniMap(
     if (!maplibregl) return;
 
     // Create mini map with wider zoom
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: getBaseMapStyle(),
-      transformRequest: transformMapRequest,
-      center: [longitude, latitude],
-      zoom: 5, // Wide regional view
-      interactive: false, // No interaction
-      attributionControl: false,
-    });
-
-    map.on("load", () => {
+    let map: MapLibreMap;
+    const start = Date.now();
+    regionalStatus.value = "loading";
+    const failure = () => {
+      regionalStatus.value = "unavailable";
+      record("Regional view", "failed", start);
+    };
+    try {
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style: getBaseMapStyle(),
+        transformRequest: transformMapRequest,
+        center: [longitude, latitude],
+        zoom: 5, // Wide regional view
+        interactive: false, // No interaction
+        attributionControl: false,
+      });
+    } catch {
+      failure();
+      return;
+    }
+    const timeout = setTimeout(failure, 12000);
+    const watchers: ReturnType<typeof trackTiles>[] = [];
+    map.once("style.load", () => {
+      clearTimeout(timeout);
+      const states: Coverage[] = ["loading", "loading"];
+      const watch = (id: string, index: number) => {
+        watchers.push(
+          trackTiles(
+            map,
+            map.getSource(id),
+            false,
+            index ? "Regional radar" : "Regional background",
+            (state) => {
+              states[index] = state;
+              regionalStatus.value = states.includes("unavailable")
+                ? "unavailable"
+                : states.includes("partial")
+                ? "partial"
+                : states.includes("loading")
+                ? "loading"
+                : "ready";
+            },
+          ),
+        );
+      };
+      watch("carto-dark", 0);
       // Add regional radar
       map.addSource("radar-regional", {
         type: "raster",
@@ -66,6 +106,7 @@ export function MiniMap(
         paint: { "raster-opacity": 0.7 },
       });
 
+      watch("radar-regional", 1);
       // Add labels on top
       map.addSource("labels", {
         type: "raster",
@@ -123,8 +164,13 @@ export function MiniMap(
 
     mapRef.current = map;
 
-    return () => map.remove();
-  }, [latitude, longitude, isVisible]);
+    return () => {
+      clearTimeout(timeout);
+      for (const tracker of watchers) tracker.stop();
+      mapRef.current = null;
+      map.remove();
+    };
+  }, [latitude, longitude, isVisible, retry.value]);
 
   // Update viewport indicator when main map bounds change
   useEffect(() => {
@@ -179,6 +225,23 @@ export function MiniMap(
         )}
       </div>
       <div ref={containerRef} class="mini-map" />
+      {regionalStatus.value !== "ready" && (
+        <div class="regional-status" role="status">
+          {regionalStatus.value === "loading" ? "Checking…" : (
+            <>
+              {regionalStatus.value === "partial"
+                ? "Incomplete"
+                : "Unavailable"}{" "}
+              <button
+                type="button"
+                onClick={() => retry.value++}
+              >
+                Retry
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <MapAttribution showPrivacy={false} />
     </div>
   );

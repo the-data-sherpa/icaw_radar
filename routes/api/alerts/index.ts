@@ -1,18 +1,14 @@
-import { getAlerts } from "@/lib/alert-service.ts";
-import { loadConfig } from "@/lib/config-loader.ts";
+import { bulletin, countyAlerts } from "@/lib/alert-service.ts";
 
 export async function handler(_req: Request): Promise<Response> {
   try {
-    const config = await loadConfig();
-    const alerts = await getAlerts(
-      config.location.latitude,
-      config.location.longitude,
-    );
-
+    const { features, checked } = await bulletin("NC");
+    const alerts = countyAlerts(features);
     return new Response(JSON.stringify(alerts), {
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=30",
+        "Cache-Control": "no-store",
+        "X-Checked-At": String(checked),
       },
     });
   } catch (error) {
@@ -20,8 +16,11 @@ export async function handler(_req: Request): Promise<Response> {
     return new Response(
       JSON.stringify({ error: "Internal server error" }),
       {
-        status: 500,
-        headers: { "Content-Type": "application/json" },
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/json",
+        },
       },
     );
   }

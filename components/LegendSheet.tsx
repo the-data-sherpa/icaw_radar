@@ -1,7 +1,6 @@
 import type { VNode } from "preact";
 import { useSignal } from "@preact/signals";
-import { RadarLegend } from "@/components/RadarLegend.tsx";
-import { VelocityLegend } from "@/components/VelocityLegend.tsx";
+import { PrecipLegend, RadarLegend } from "@/components/RadarLegend.tsx";
 
 /**
  * LegendSheet — the mobile wrapper around the radar legends.
@@ -64,7 +63,11 @@ export function LegendSheet({ activeLayer }: LegendSheetProps): VNode {
           }
         }}
       >
-        {activeLayer === "velocity" ? <VelocityLegend /> : <RadarLegend />}
+        {activeLayer === "velocity"
+          ? <RadarLegend echo />
+          : activeLayer === "precip"
+          ? <PrecipLegend />
+          : <RadarLegend />}
         <button
           type="button"
           class="deck-legend-close deck-only"

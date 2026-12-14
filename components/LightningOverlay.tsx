@@ -1,137 +1,71 @@
-export interface LightningStrike {
-  lat: number;
-  lon: number;
-  time: number;
-  intensity: number;
-}
+import { eastern, lightning } from "@/lib/feeds.ts";
+import { type Flash, flashAges, flashStyle } from "@/lib/lightning.ts";
 
-interface LightningOverlayProps {
-  strikes: LightningStrike[];
-}
-
-// GeoJSON types for TypeScript
-interface GeoJSONFeature {
-  type: "Feature";
-  id?: string | number;
-  geometry: {
-    type: "Point";
-    coordinates: [number, number];
-  };
-  properties: Record<string, unknown>;
-}
-
-interface GeoJSONFeatureCollection {
-  type: "FeatureCollection";
-  features: GeoJSONFeature[];
-}
-
-/**
- * Lightning count badge component
- * Displays the number of recent lightning strikes in the area
- */
-export function LightningOverlay({ strikes }: LightningOverlayProps) {
-  if (strikes.length === 0) {
-    return null;
-  }
-
+export function LightningOverlay() {
+  const data = lightning.data.value;
+  if (!data) return null;
+  const count = data.flashes.length;
+  const failed = lightning.failed.value;
   return (
     <div class="lightning-count">
-      <span class="bolt">&#9889;</span>
-      <span>{strikes.length} strike{strikes.length !== 1 ? "s" : ""}</span>
+      <strong>
+        {failed ? "Last known · " : data.partial ? "Partial · " : ""}
+        {count || !failed && !data.partial
+          ? `${count} satellite flash${count === 1 ? "" : "es"}`
+          : "Satellite lightning"}
+      </strong>
+      <span>100 mi · 15 min · NOAA GOES-19</span>
+      <span>Data through {eastern(data.through)} ET</span>
+      {count > 0 && (
+        <div class="flash-key">
+          {flashAges.map((b) => (
+            <span key={b.minutes}>
+              <i style={{ background: b.color }} />
+              {b.label}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-/**
- * Generate GeoJSON data for lightning strikes
- * Used to add lightning layer to MapLibre map
- */
-export function generateLightningGeoJSON(
-  strikes: LightningStrike[],
-): GeoJSONFeatureCollection {
-  const now = Date.now();
-
+export function generateLightningGeoJSON(flashes: Flash[], now: number) {
   return {
     type: "FeatureCollection",
-    features: strikes.map((strike, index) => ({
+    features: flashes.map((f) => ({
       type: "Feature",
-      id: `strike-${index}-${strike.time}`,
-      geometry: {
-        type: "Point",
-        coordinates: [strike.lon, strike.lat],
-      },
-      properties: {
-        time: strike.time,
-        intensity: strike.intensity,
-        age: (now - strike.time) / 1000, // Age in seconds
-        // Calculate opacity based on age (fade over 180 seconds = 3 minutes)
-        opacity: Math.max(0.1, 1 - (now - strike.time) / (180 * 1000)),
-        // Calculate radius based on intensity
-        radius: 6 + strike.intensity * 2,
-      },
+      geometry: { type: "Point", coordinates: [f.lon, f.lat] },
+      properties: flashStyle(f.time, now),
     })),
   };
 }
 
-/**
- * Lightning layer configuration for MapLibre
- * Returns the layer style definitions for rendering lightning strikes
- */
 export function getLightningLayerConfig() {
   return {
-    source: {
-      type: "geojson" as const,
-      data: {
-        type: "FeatureCollection" as const,
-        features: [],
-      },
-    },
     layers: [
-      // Outer glow layer (largest, most transparent)
       {
-        id: "lightning-glow-outer",
-        type: "circle" as const,
+        id: "lightning-glow",
+        type: "circle",
         source: "lightning",
         paint: {
-          "circle-radius": ["*", ["get", "radius"], 3],
-          "circle-color": "#ffffff",
-          "circle-opacity": ["*", ["get", "opacity"], 0.15],
-          "circle-blur": 1,
+          "circle-radius": 12,
+          "circle-color": ["get", "color"],
+          "circle-opacity": ["*", ["get", "opacity"], 0.55],
+          "circle-blur": 0.85,
         },
       },
-      // Middle glow layer
-      {
-        id: "lightning-glow-middle",
-        type: "circle" as const,
-        source: "lightning",
-        paint: {
-          "circle-radius": ["*", ["get", "radius"], 2],
-          "circle-color": "#fffacd",
-          "circle-opacity": ["*", ["get", "opacity"], 0.3],
-          "circle-blur": 0.5,
-        },
-      },
-      // Inner glow layer (brightest)
-      {
-        id: "lightning-glow-inner",
-        type: "circle" as const,
-        source: "lightning",
-        paint: {
-          "circle-radius": ["get", "radius"],
-          "circle-color": "#ffff00",
-          "circle-opacity": ["get", "opacity"],
-          "circle-blur": 0.3,
-        },
-      },
-      // Core strike point (white center)
       {
         id: "lightning-core",
-        type: "circle" as const,
+        type: "circle",
         source: "lightning",
         paint: {
-          "circle-radius": ["*", ["get", "radius"], 0.4],
-          "circle-color": "#ffffff",
+          "circle-radius": 4.5,
+          "circle-color": ["get", "color"],
           "circle-opacity": ["get", "opacity"],
+          "circle-stroke-color": "#172035",
+          "circle-stroke-width": 1,
+          "circle-stroke-opacity": ["get", "opacity"],
         },
       },
     ],

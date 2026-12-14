@@ -23,9 +23,9 @@ export function LayerControl({
   const layers = [
     {
       id: "radar",
-      label: "Live Radar",
+      label: "Radar",
       activeColor: "#00aaff",
-      textColor: "#fff",
+      textColor: "#07151b",
     },
     {
       id: "precip",
@@ -37,7 +37,7 @@ export function LayerControl({
       id: "velocity",
       label: "Echo Tops",
       activeColor: "#ff44ff",
-      textColor: "#fff",
+      textColor: "#07151b",
     },
   ] as const;
 

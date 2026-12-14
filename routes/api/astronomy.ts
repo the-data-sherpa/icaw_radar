@@ -67,10 +67,9 @@ function getMoonPhase(date: Date): MoonPhaseData {
 /**
  * Format time string from ISO date
  */
-function formatTime(isoDate: string): string {
-  const date = new Date(isoDate);
-  const hours = date.getHours();
-  const minutes = date.getMinutes().toString().padStart(2, "0");
+function formatTime(date: Date): string {
+  const hours = date.getUTCHours();
+  const minutes = date.getUTCMinutes().toString().padStart(2, "0");
   const ampm = hours >= 12 ? "PM" : "AM";
   const displayHours = hours % 12 || 12;
   return `${displayHours}:${minutes} ${ampm}`;
@@ -125,7 +124,7 @@ export async function handler(req: Request): Promise<Response> {
     const apiUrl =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=sunrise,sunset&timezone=auto&forecast_days=1`;
 
-    const response = await fetch(apiUrl);
+    const response = await fetch(apiUrl, { signal: AbortSignal.timeout(8000) });
 
     if (!response.ok) {
       throw new Error(`Open-Meteo API error: ${response.status}`);
@@ -133,16 +132,22 @@ export async function handler(req: Request): Promise<Response> {
 
     const data = await response.json();
 
-    const now = new Date();
+    // Daily times are local wall-clock strings. Compare them on the same clock, independent of server timezone.
+    const now = new Date(Date.now() + data.utc_offset_seconds * 1000);
     const sunriseIso = data.daily?.sunrise?.[0];
     const sunsetIso = data.daily?.sunset?.[0];
 
-    if (!sunriseIso || !sunsetIso) {
+    if (!sunriseIso || !sunsetIso || !Number.isFinite(now.getTime())) {
       throw new Error("Missing sunrise/sunset data from API");
     }
 
-    const sunriseTime = new Date(sunriseIso);
-    const sunsetTime = new Date(sunsetIso);
+    const sunriseTime = new Date(sunriseIso + "Z");
+    const sunsetTime = new Date(sunsetIso + "Z");
+
+    if (
+      !Number.isFinite(sunriseTime.getTime()) ||
+      !Number.isFinite(sunsetTime.getTime())
+    ) throw Error("Invalid sunrise or sunset");
 
     // Calculate solar noon (midpoint between sunrise and sunset)
     const solarNoonMs = sunriseTime.getTime() +
@@ -150,7 +155,7 @@ export async function handler(req: Request): Promise<Response> {
     const solarNoonTime = new Date(solarNoonMs);
 
     // Calculate moon phase
-    const moonData = getMoonPhase(now);
+    const moonData = getMoonPhase(new Date());
 
     // Calculate if daytime
     const isDaytime = now.getTime() >= sunriseTime.getTime() &&
@@ -160,12 +165,14 @@ export async function handler(req: Request): Promise<Response> {
     const sunProgress = calculateSunProgress(now, sunriseTime, sunsetTime);
 
     // Calculate sunrise/sunset hours as decimal values for theme system
-    const sunriseHour = sunriseTime.getHours() + sunriseTime.getMinutes() / 60;
-    const sunsetHour = sunsetTime.getHours() + sunsetTime.getMinutes() / 60;
+    const sunriseHour = sunriseTime.getUTCHours() +
+      sunriseTime.getUTCMinutes() / 60;
+    const sunsetHour = sunsetTime.getUTCHours() +
+      sunsetTime.getUTCMinutes() / 60;
 
     const result: AstronomyResponse = {
-      sunrise: formatTime(sunriseIso),
-      sunset: formatTime(sunsetIso),
+      sunrise: formatTime(sunriseTime),
+      sunset: formatTime(sunsetTime),
       sunriseHour,
       sunsetHour,
       moonPhase: moonData.phase,
@@ -173,7 +180,7 @@ export async function handler(req: Request): Promise<Response> {
       moonIllumination: moonData.illumination,
       isDaytime,
       sunProgress,
-      solarNoon: formatTime(solarNoonTime.toISOString()),
+      solarNoon: formatTime(solarNoonTime),
       dayLength: calculateDayLength(sunriseTime, sunsetTime),
     };
 

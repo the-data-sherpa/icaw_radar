@@ -1,3 +1,4 @@
+import { layerStatus } from "@/components/RadarStatus.tsx";
 import type { VNode } from "preact";
 import type { Signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
@@ -131,13 +132,19 @@ export function MapToolsSheet(props: MapToolsSheetProps): VNode {
             <label key={r.label} class="deck-tools-row">
               <input
                 type="checkbox"
+                disabled={r.label === "Regional View"}
                 checked={r.signal.value}
                 onChange={() => (r.signal.value = !r.signal.value)}
               />
               <span class="deck-tools-row-icon" aria-hidden="true">
                 {r.icon}
               </span>
-              <span class="deck-tools-row-label">{r.label}</span>
+              <span class="deck-tools-row-label">
+                {r.label}
+                {r.label === "Regional View"
+                  ? " · Requires WebGL"
+                  : layerStatus(r.label, r.signal.value)}
+              </span>
               {r.badge !== undefined && r.badge > 0 && (
                 <span class="deck-tools-row-badge">{r.badge}</span>
               )}

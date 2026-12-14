@@ -1,12 +1,9 @@
-import { alertCache } from "./cache.ts";
 import {
+  bulletin,
   getAlertColor,
   isEmergencyAlert,
   WATCH_EVENTS,
 } from "./alert-service.ts";
-
-const NWS_API_BASE = "https://api.weather.gov";
-const USER_AGENT = "ICAW-Radar/1.0 (weather@example.com)";
 
 /** Geometry types that MapLibre fill/line layers can render. */
 const SUPPORTED_GEOMETRY_TYPES = new Set(["Polygon", "MultiPolygon"]);
@@ -45,6 +42,7 @@ function normalizeGeometry(geometry: any): any | null {
 
 /** GeoJSON Feature properties for alert polygons. */
 export interface AlertGeoProperties {
+  id: string;
   event: string;
   headline: string;
   color: string;
@@ -56,79 +54,42 @@ export interface AlertGeoProperties {
 }
 
 /** Minimal GeoJSON FeatureCollection shape. */
-interface FeatureCollection {
+export interface FeatureCollection {
   type: "FeatureCollection";
-  // deno-lint-ignore no-explicit-any
-  features: any[];
+  features: {
+    type: "Feature";
+    geometry: unknown;
+    properties: AlertGeoProperties;
+  }[];
 }
+export async function getAlertGeoJSON(state: string) {
+  const data = await bulletin(state);
+  const collection: FeatureCollection = {
+    type: "FeatureCollection",
+    features: [],
+  };
+  for (const feature of data.features) {
+    const geometry = normalizeGeometry(feature.geometry);
+    if (!geometry) continue;
+    const props = feature.properties;
+    const event: string = props.event || "Unknown";
+    const headline: string = props.headline || event;
 
-/**
- * Fetches active NWS alerts for a state and returns a GeoJSON FeatureCollection
- * with polygon geometries. Features with null geometry are excluded.
- */
-export async function getAlertGeoJSON(
-  state: string,
-): Promise<FeatureCollection> {
-  const cacheKey = `alerts-geo-${state}`;
-  const cached = alertCache.get(cacheKey) as FeatureCollection | null;
-  if (cached) {
-    return cached;
+    collection.features.push({
+      type: "Feature" as const,
+      geometry,
+      properties: {
+        id: feature.id,
+        event,
+        headline,
+        color: getAlertColor(event),
+        isWatch: WATCH_EVENTS.includes(event),
+        isEmergency: isEmergencyAlert(event, headline),
+        severity: props.severity || "Unknown",
+        expires: props.expires || "",
+        areaDesc: props.areaDesc || "",
+      } satisfies AlertGeoProperties,
+    });
   }
-
-  try {
-    const response = await fetch(
-      `${NWS_API_BASE}/alerts/active?area=${state}`,
-      {
-        headers: {
-          "User-Agent": USER_AGENT,
-          Accept: "application/geo+json",
-        },
-      },
-    );
-
-    if (!response.ok) {
-      throw new Error(`NWS API error: ${response.status}`);
-    }
-
-    const data = await response.json();
-
-    // Filter to features with renderable polygon geometry, map to slim properties
-    const features = (data.features || [])
-      // deno-lint-ignore no-explicit-any
-      .reduce((acc: any[], feature: any) => {
-        const geometry = normalizeGeometry(feature.geometry);
-        if (!geometry) return acc;
-
-        const props = feature.properties;
-        const event: string = props.event || "Unknown";
-        const headline: string = props.headline || event;
-
-        acc.push({
-          type: "Feature" as const,
-          geometry,
-          properties: {
-            event,
-            headline,
-            color: getAlertColor(event),
-            isWatch: WATCH_EVENTS.includes(event),
-            isEmergency: isEmergencyAlert(event, headline),
-            severity: props.severity || "Unknown",
-            expires: props.expires || "",
-            areaDesc: props.areaDesc || "",
-          } satisfies AlertGeoProperties,
-        });
-        return acc;
-      }, []);
-
-    const collection: FeatureCollection = {
-      type: "FeatureCollection",
-      features,
-    };
-
-    alertCache.set(cacheKey, collection, 30);
-    return collection;
-  } catch (error) {
-    console.error("Failed to get alert GeoJSON:", error);
-    return { type: "FeatureCollection", features: [] };
-  }
+  return { collection, checked: data.checked };
 }

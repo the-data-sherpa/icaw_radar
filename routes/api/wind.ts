@@ -63,6 +63,7 @@ export async function handler(req: Request): Promise<Response> {
       `https://api.open-meteo.com/v1/forecast?latitude=${latitudes}&longitude=${longitudes}&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=mph&timezone=auto`;
 
     const response = await fetch(apiUrl, {
+      signal: AbortSignal.timeout(8000),
       headers: {
         "Accept": "application/json",
         "User-Agent": "ICAW-Radar/1.0",
@@ -82,25 +83,32 @@ export async function handler(req: Request): Promise<Response> {
       // Multiple locations response
       // deno-lint-ignore no-explicit-any
       data.forEach((location: Record<string, any>, idx: number) => {
-        if (location.current) {
+        if (
+          Number.isFinite(location.current?.wind_speed_10m) &&
+          Number.isFinite(location.current?.wind_direction_10m)
+        ) {
           windPoints.push({
             lat: gridPoints[idx].lat,
             lon: gridPoints[idx].lon,
-            speed: location.current.wind_speed_10m || 0,
-            direction: location.current.wind_direction_10m || 0,
+            speed: location.current.wind_speed_10m,
+            direction: location.current.wind_direction_10m,
           });
         }
       });
-    } else if (data.current) {
+    } else if (
+      Number.isFinite(data.current?.wind_speed_10m) &&
+      Number.isFinite(data.current?.wind_direction_10m)
+    ) {
       // Single location response (fallback)
       windPoints.push({
         lat: centerLat,
         lon: centerLon,
-        speed: data.current.wind_speed_10m || 0,
-        direction: data.current.wind_direction_10m || 0,
+        speed: data.current.wind_speed_10m,
+        direction: data.current.wind_direction_10m,
       });
     }
 
+    if (!windPoints.length) throw Error("Missing wind data");
     const result: WindGridResponse = {
       points: windPoints,
       timestamp: new Date().toISOString(),

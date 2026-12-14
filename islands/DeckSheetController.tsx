@@ -1,3 +1,4 @@
+import { temperature, weather } from "@/lib/feeds.ts";
 import type { VNode } from "preact";
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
@@ -236,6 +237,8 @@ export default function DeckSheetController(): VNode {
     if (!s.deck) return;
     detent.value = next;
     document.documentElement.dataset.detent = next;
+    const body = document.getElementById("deck-sheet-body");
+    if (body) body.inert = next === "peek";
     scheduleSettle();
   }
 
@@ -406,6 +409,8 @@ export default function DeckSheetController(): VNode {
     const sync = () => {
       const active = mq?.matches ?? false;
       s.deck = active;
+      const body = document.getElementById("deck-sheet-body");
+      if (body) body.inert = active && detent.value === "peek";
       if (!active) {
         reset();
         detent.value = "peek";
@@ -431,6 +436,11 @@ export default function DeckSheetController(): VNode {
       scheduleSettle();
     };
 
+    const body = document.getElementById("deck-sheet-body");
+    const reveal = () => {
+      if (s.deck && detent.value === "half") applyDetent("full");
+    };
+    body?.addEventListener("focusin", reveal);
     sync();
     mq?.addEventListener("change", sync);
     railMq?.addEventListener("change", sync);
@@ -439,6 +449,8 @@ export default function DeckSheetController(): VNode {
     globalThis.addEventListener("orientationchange", onResize);
 
     return () => {
+      body?.removeEventListener("focusin", reveal);
+      if (body) body.inert = false;
       mq?.removeEventListener("change", sync);
       railMq?.removeEventListener("change", sync);
       sheet?.removeEventListener("transitionend", onTransitionEnd);
@@ -467,6 +479,18 @@ export default function DeckSheetController(): VNode {
       onPointerCancel={onPointerUp}
     >
       <span class="deck-grip-bar" aria-hidden="true" />
+      <span class="grip-label">
+        Weather
+        details{weather.data.value?.temperature != null && !weather.failed.value
+          ? " · " +
+            temperature(
+              weather.data.value.temperature,
+              weather.data.value.temperatureUnit,
+            )
+          : weather.checked.value || weather.failed.value
+          ? " · Temp unavailable"
+          : " · Checking…"}
+      </span>
       <span class="visually-hidden">
         {detent.value === "peek"
           ? "Expand weather details"

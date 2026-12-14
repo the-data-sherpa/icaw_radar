@@ -29,6 +29,7 @@ export default define.page(function App({ Component, url }) {
           href="/images/icaw-logo.png"
         />
         <link rel="apple-touch-icon" href="/images/apple-touch-icon.png" />
+        <link rel="preconnect" href="https://unpkg.com" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"
@@ -53,13 +54,12 @@ export default define.page(function App({ Component, url }) {
           href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
           rel="stylesheet"
         />
-        <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js">
-        </script>
+
         <link
           rel="stylesheet"
           href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         />
-        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
         <link rel="stylesheet" href="/styles/broadcast.css" />
         {!isOverlay && <link rel="stylesheet" href="/styles/deck.css" />}
       </head>

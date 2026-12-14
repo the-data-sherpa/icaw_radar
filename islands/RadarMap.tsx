@@ -1,3 +1,14 @@
+import {
+  layerStatus,
+  RadarStatus,
+  RadarTime,
+  shortcutAllowed,
+  useOverlays,
+  useRadar,
+} from "@/components/RadarStatus.tsx";
+import { trackTiles } from "@/lib/imagery.ts";
+import { record } from "@/lib/feeds.ts";
+import { type Engine, loadEngine } from "@/lib/map-loader.ts";
 import { type Signal, useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import { LayerControl } from "@/components/LayerControl.tsx";
@@ -7,11 +18,10 @@ import { MiniMap } from "@/components/MiniMap.tsx";
 import { WindField } from "@/components/WindField.tsx";
 import { AudioToggle } from "@/components/AudioToggle.tsx";
 import { audioAlerts } from "@/lib/audio-alerts.ts";
-import { type StormReport, StormReports } from "@/components/StormReports.tsx";
+import { StormReports } from "@/components/StormReports.tsx";
 import { AlertPolygons } from "@/components/AlertPolygons.tsx";
 import { FeatureToggles } from "@/components/FeatureToggles.tsx";
-import { RadarLegend } from "@/components/RadarLegend.tsx";
-import { VelocityLegend } from "@/components/VelocityLegend.tsx";
+import { PrecipLegend, RadarLegend } from "@/components/RadarLegend.tsx";
 import {
   generateLightningGeoJSON,
   getLightningLayerConfig,
@@ -32,32 +42,10 @@ import { getBaseMapStyle } from "@/lib/radar-service.ts";
 // Interfaces
 // ============================================================================
 
-interface LightningStrike {
-  lat: number;
-  lon: number;
-  time: number;
-  intensity: number;
-}
-
 interface RadarMapProps {
   latitude: number;
   longitude: number;
   zoom?: number;
-}
-
-interface RadarFrame {
-  id: string;
-  suffix: string;
-  minutesAgo: number;
-  tileUrl: string;
-  timestamp: string;
-}
-
-interface WindPoint {
-  lat: number;
-  lon: number;
-  speed: number;
-  direction: number;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -71,39 +59,6 @@ function getViewKey(): string {
   return `radar-map-view:${
     (globalThis.innerWidth ?? 1920) < 1024 ? "sm" : "lg"
   }`;
-}
-
-/**
- * setInterval that stops while the document is hidden and fires immediately
- * on return. A backgrounded tab polling four endpoints is pure battery burn on
- * a phone, and the data is stale the moment the user comes back anyway.
- */
-function visibleInterval(fn: () => void, ms: number): () => void {
-  let id = 0;
-  const start = () => {
-    if (id) return;
-    id = setInterval(fn, ms) as unknown as number;
-  };
-  const stop = () => {
-    if (id) {
-      clearInterval(id);
-      id = 0;
-    }
-  };
-  const onVisibility = () => {
-    if (document.hidden) {
-      stop();
-    } else {
-      fn();
-      start();
-    }
-  };
-  if (!document.hidden) start();
-  document.addEventListener("visibilitychange", onVisibility);
-  return () => {
-    stop();
-    document.removeEventListener("visibilitychange", onVisibility);
-  };
 }
 
 // Cache WebGL detection at module level (runs once on client)
@@ -124,31 +79,73 @@ function checkWebGL(): boolean {
 export default function RadarMap(
   { latitude, longitude, zoom = 7 }: RadarMapProps,
 ) {
-  if (!isCartoConfigured()) {
+  const engine = useSignal<Engine | "loading" | "failed">("loading");
+  const fallback = useSignal(false);
+  const attempt = useSignal(0);
+  const configured = isCartoConfigured();
+  useEffect(() => {
+    if (!configured) return;
+    let cancelled = false;
+    const target = fallback.value || !checkWebGL() ? "Leaflet" : "MapLibre";
+    engine.value = "loading";
+    loadEngine(target).then(() => {
+      if (!cancelled) engine.value = target;
+    }).catch(() => {
+      if (cancelled) return;
+      if (target === "MapLibre") fallback.value = true;
+      else engine.value = "failed";
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fallback.value, attempt.value]);
+  if (!configured) {
     return (
       <div class="radar-container map-error" role="status">
         <h3>Radar map unavailable</h3>
-        <p>The map service is not configured. Please try again later.</p>
+        <p>The map service is not configured.</p>
       </div>
     );
   }
-
-  if (!checkWebGL()) {
+  const props = { latitude, longitude, zoom };
+  if (engine.value === "MapLibre") {
     return (
-      <LeafletFallbackMap
-        latitude={latitude}
-        longitude={longitude}
-        zoom={zoom}
+      <MapLibreRadarMap
+        {...props}
+        onFailure={() => {
+          engine.value = "loading";
+          fallback.value = true;
+        }}
       />
     );
   }
-
+  if (engine.value === "Leaflet") {
+    return (
+      <LeafletFallbackMap
+        {...props}
+        onFailure={() => engine.value = "failed"}
+      />
+    );
+  }
   return (
-    <MapLibreRadarMap
-      latitude={latitude}
-      longitude={longitude}
-      zoom={zoom}
-    />
+    <div class="radar-container map-error" role="status">
+      {engine.value === "loading"
+        ? (fallback.value ? "Opening fallback map…" : "Loading map…")
+        : (
+          <>
+            <h3>Map unavailable</h3>
+            <button
+              type="button"
+              onClick={() => {
+                fallback.value = false;
+                attempt.value++;
+              }}
+            >
+              Retry map
+            </button>
+          </>
+        )}
+    </div>
   );
 }
 
@@ -311,7 +308,10 @@ function MapToolsPanel(
               <span class="deck-tools-row-icon" aria-hidden="true">
                 {r.icon}
               </span>
-              <span class="deck-tools-row-label">{r.label}</span>
+              <span class="deck-tools-row-label">
+                {r.label}
+                {layerStatus(r.label, r.signal.value)}
+              </span>
               {r.badge !== undefined && r.badge > 0 && (
                 <span class="deck-tools-row-badge">{r.badge}</span>
               )}
@@ -394,7 +394,11 @@ function LegendPanel(
           }
         }}
       >
-        {activeLayer === "velocity" ? <VelocityLegend /> : <RadarLegend />}
+        {activeLayer === "velocity"
+          ? <RadarLegend echo />
+          : activeLayer === "precip"
+          ? <PrecipLegend />
+          : <RadarLegend />}
         <button
           type="button"
           class="deck-legend-close deck-only"
@@ -410,185 +414,59 @@ function LegendPanel(
 
 /** WebGL-based radar map using MapLibre GL JS. */
 function MapLibreRadarMap(
-  { latitude, longitude, zoom = 7 }: RadarMapProps,
+  { latitude, longitude, zoom = 7, onFailure }: RadarMapProps & {
+    onFailure: () => void;
+  },
 ) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapInstance = useRef<MapLibreMap>(null);
-  const frameIndex = useSignal(-1); // -1 = not initialized, will be set to oldest frame on load
-  const frames = useSignal<RadarFrame[]>([]);
-  const timestamp = useSignal("");
-  const isPlaying = useSignal(false); // Start paused until map is ready
-  const activeLayer = useSignal<"radar" | "precip" | "velocity">("radar");
-  const mapError = useSignal<string | null>(null);
-  const animationSpeed = useSignal(1); // 0.5, 1, or 2
-  const lastUpdateTime = useSignal<Date>(new Date());
-  const prevFrameIndex = useRef<number>(-1); // Track previous frame for cross-fade
-  const animationReady = useSignal(false); // Track when animation can safely start
   const showMiniMap = useSignal(false); // Mini-map visibility toggle - default off, toggle via feature panel
   const mapBounds = useSignal<
     { north: number; south: number; east: number; west: number } | null
   >(null);
   const windEnabled = useSignal(false); // Wind particle overlay toggle
-  const windData = useSignal<WindPoint[]>([]); // Wind data for particle animation
   const stormReportsEnabled = useSignal(false); // Storm reports overlay toggle
-  const stormReports = useSignal<StormReport[]>([]); // Storm reports data
   const mapLoaded = useSignal(false); // Track if map is loaded for storm reports component
-  const layerLoading = useSignal(false); // Track when layer tiles are loading
-  const prevLayer = useRef<"radar" | "precip" | "velocity">("radar"); // Track previous layer for loading detection
 
   // Feature toggle signals for FeatureToggles panel
   const showLightning = useSignal(false);
   const showHourly = useSignal(false);
   const showAlertPolygons = useSignal(true);
-  const lightningStrikes = useSignal<LightningStrike[]>([]);
   const toolsOpen = useSignal(false); // Mobile map-tools sheet
   const legendOpen = useSignal(false); // Mobile legend sheet
   const toolsTrigger = useRef<HTMLButtonElement | null>(null);
 
-  // Capability gates, read once. `coarse` changes tile/render policy for
-  // touch devices ONLY — the desktop and OBS paths are untouched.
   const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;
+  const { windData, stormReports, flashes, flashTime } = useOverlays(
+    windEnabled.value,
+    showAlertPolygons.value,
+    showLightning.value,
+  );
   const reduceMotion =
     globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
       false;
-
-  useEffect(() => {
-    async function fetchFrames() {
-      try {
-        const response = await fetch("/api/radar/frames");
-        const data = await response.json();
-
-        // Only update if frames actually changed (compare first frame timestamp)
-        // This prevents unnecessary map rebuilds every 60 seconds
-        const currentFirst = frames.value[0]?.timestamp;
-        const newFirst = data[0]?.timestamp;
-
-        if (currentFirst !== newFirst || frames.value.length === 0) {
-          frames.value = data;
-          lastUpdateTime.value = new Date();
-        }
-      } catch (e) {
-        console.error("Failed to fetch radar frames:", e);
-      }
-    }
-    fetchFrames();
-    return visibleInterval(fetchFrames, 60000);
-  }, []);
-
-  // Fetch wind data for particle animation
-  useEffect(() => {
-    async function fetchWindData() {
-      try {
-        const response = await fetch(
-          `/api/wind?lat=${latitude}&lon=${longitude}`,
-        );
-        const data = await response.json();
-        if (data.points) {
-          windData.value = data.points;
-        }
-      } catch (e) {
-        console.error("Failed to fetch wind data:", e);
-      }
-    }
-
-    // Fetch immediately if wind is enabled
-    if (windEnabled.value) {
-      fetchWindData();
-    }
-
-    // Set up periodic refresh (every 10 minutes)
-    return visibleInterval(() => {
-      if (windEnabled.value) {
-        fetchWindData();
-      }
-    }, 600000);
-  }, [latitude, longitude, windEnabled.value]);
-
-  // Fetch storm reports data
-  useEffect(() => {
-    async function fetchStormReports() {
-      try {
-        const response = await fetch("/api/storm-reports");
-        const data = await response.json();
-        stormReports.value = data;
-      } catch (e) {
-        console.error("Failed to fetch storm reports:", e);
-        stormReports.value = [];
-      }
-    }
-
-    // Always fetch storm reports on mount (for badge count)
-    fetchStormReports();
-
-    // Refresh every 5 minutes
-    return visibleInterval(fetchStormReports, 5 * 60 * 1000);
-  }, []);
-
-  // Fetch lightning data
-  useEffect(() => {
-    async function fetchLightning() {
-      try {
-        const response = await fetch(
-          `/api/lightning?lat=${latitude}&lon=${longitude}`,
-        );
-        const data = await response.json();
-        lightningStrikes.value = data.strikes || [];
-      } catch (e) {
-        console.error("Failed to fetch lightning data:", e);
-        lightningStrikes.value = [];
-      }
-    }
-
-    if (showLightning.value) {
-      fetchLightning();
-    }
-
-    // Refresh every 2 minutes when enabled
-    return visibleInterval(() => {
-      if (showLightning.value) {
-        fetchLightning();
-      }
-    }, 120000);
-  }, [latitude, longitude, showLightning.value]);
-
-  // Update lightning layer on the map when strikes change
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !map.loaded()) return;
-
-    const source = map.getSource("lightning");
-    if (!source) return;
-
-    // Generate GeoJSON from lightning strikes
-    const geoJSON = generateLightningGeoJSON(lightningStrikes.value);
-
-    // Update the source data
-    source.setData(geoJSON);
-
-    // Control layer visibility based on showLightning toggle
-    const layers = [
-      "lightning-glow-outer",
-      "lightning-glow-middle",
-      "lightning-glow-inner",
-      "lightning-core",
-    ];
-    layers.forEach((layerId) => {
-      if (map.getLayer(layerId)) {
-        map.setLayoutProperty(
-          layerId,
-          "visibility",
-          showLightning.value ? "visible" : "none",
-        );
-      }
-    });
-  }, [lightningStrikes.value, showLightning.value]);
+  const view = useRadar(
+    mapLoaded.value ? mapInstance.current : null,
+    false,
+    reduceMotion,
+  );
+  const {
+    activeLayer,
+    frames,
+    frameIndex,
+    isPlaying,
+    animationSpeed,
+    handleFrameChange,
+    handleStepBack,
+    handleStepForward,
+  } = view;
 
   // Keyboard shortcuts
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.target instanceof HTMLInputElement) return; // Ignore when typing
+      if (!shortcutAllowed(e)) return;
       if (
-        !animationReady.value &&
+        !frames.value.length &&
         ["ArrowLeft", "ArrowRight", " "].includes(e.key)
       ) return; // Wait for map ready
 
@@ -600,17 +478,13 @@ function MapLibreRadarMap(
         case "ArrowLeft": // Previous (older) frame
           e.preventDefault();
           if (frameIndex.value < frames.value.length - 1) {
-            frameIndex.value++;
-            isPlaying.value = false;
-            updateFrameDisplay(frameIndex.value);
+            handleStepBack();
           }
           break;
         case "ArrowRight": // Next (newer) frame
           e.preventDefault();
           if (frameIndex.value > 0) {
-            frameIndex.value--;
-            isPlaying.value = false;
-            updateFrameDisplay(frameIndex.value);
+            handleStepForward();
           }
           break;
         case "r":
@@ -646,9 +520,6 @@ function MapLibreRadarMap(
     return () => globalThis.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Track how many radar frame layers are currently on the map
-  const radarFrameCount = useRef(0);
-
   // Create map once — does NOT depend on frames
   useEffect(() => {
     if (!mapContainer.current) return;
@@ -656,7 +527,7 @@ function MapLibreRadarMap(
     // deno-lint-ignore no-explicit-any
     const maplibregl = (globalThis as any).maplibregl;
     if (!maplibregl) {
-      console.error("MapLibre GL not loaded");
+      onFailure();
       return;
     }
 
@@ -676,6 +547,7 @@ function MapLibreRadarMap(
       }
     } catch { /* ignore error */ }
 
+    const started = Date.now();
     let map;
     try {
       map = new maplibregl.Map({
@@ -709,14 +581,16 @@ function MapLibreRadarMap(
       // Belt and braces: dragRotate:false does not cover the two-finger
       // rotate gesture on touch.
       map.touchZoomRotate.disableRotation();
-    } catch (e) {
-      console.error("Failed to initialize map:", e);
-      mapError.value = e instanceof Error
-        ? e.message
-        : "WebGL context creation failed";
+    } catch {
+      record("Map startup", "failed", started);
+      onFailure();
       return;
     }
-
+    const timeout = setTimeout(() => {
+      record("Map startup", "timeout", started);
+      onFailure();
+    }, 12000);
+    let baseTracker: ReturnType<typeof trackTiles> | undefined;
     // Save view state on move and update mini-map bounds.
     // The write is debounced: a touch flick plus inertia settles repeatedly,
     // and a synchronous JSON.stringify + setItem on each settle is main-thread
@@ -748,7 +622,14 @@ function MapLibreRadarMap(
       };
     });
 
-    map.on("load", async () => {
+    map.once("style.load", () => {
+      baseTracker = trackTiles(
+        map,
+        map.getSource("carto-dark"),
+        false,
+        "MapLibre background",
+        (status) => view.background.value = status,
+      );
       // Set initial bounds for mini-map
       const bounds = map.getBounds();
       mapBounds.value = {
@@ -794,14 +675,11 @@ function MapLibreRadarMap(
         console.error("Failed to add boundary layer:", e);
       }
 
-      // Add Iredell Cities — fetch and inline to avoid worker-XHR edge cases
+      // Let city labels load independently of radar and warnings.
       try {
-        const citiesData = await fetch("/iredell-cities.json").then((r) =>
-          r.json()
-        );
         map.addSource("iredell-cities", {
           type: "geojson",
-          data: citiesData,
+          data: "/iredell-cities.json",
         });
 
         map.addLayer({
@@ -881,108 +759,8 @@ function MapLibreRadarMap(
         console.error("Failed to add range rings:", e);
       }
 
-      // Add 24h Precip Layer (Hidden by default)
-      try {
-        map.addSource("mrms-precip", {
-          type: "raster",
-          tiles: [
-            "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/q2-p24h/{z}/{x}/{y}.png",
-          ],
-          tileSize: 256,
-        });
-
-        map.addLayer({
-          id: "mrms-precip-layer",
-          type: "raster",
-          source: "mrms-precip",
-          layout: { visibility: "none" },
-          paint: { "raster-opacity": 0.8 },
-        });
-      } catch (e) {
-        console.error("Failed precip", e);
-      }
-
-      // Add Echo Tops Layer (Hidden by default)
-      try {
-        map.addSource("mrms-velocity", {
-          type: "raster",
-          tiles: [
-            "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-eet/{z}/{x}/{y}.png",
-          ],
-          tileSize: 256,
-        });
-
-        map.addLayer({
-          id: "mrms-velocity-layer",
-          type: "raster",
-          source: "mrms-velocity",
-          layout: { visibility: "none" },
-          paint: {
-            "raster-opacity": 0.8,
-            "raster-opacity-transition": { duration: 400 },
-          },
-        });
-      } catch (e) {
-        console.error("Failed echo tops", e);
-      }
-
-      // Add Lightning Layers
-      try {
-        map.addSource("lightning", {
-          type: "geojson",
-          data: { type: "FeatureCollection", features: [] },
-        });
-
-        map.addLayer({
-          id: "lightning-glow-outer",
-          type: "circle",
-          source: "lightning",
-          paint: {
-            "circle-radius": ["*", ["get", "radius"], 3],
-            "circle-color": "#ffffff",
-            "circle-opacity": ["*", ["get", "opacity"], 0.15],
-            "circle-blur": 1,
-          },
-        });
-
-        map.addLayer({
-          id: "lightning-glow-middle",
-          type: "circle",
-          source: "lightning",
-          paint: {
-            "circle-radius": ["*", ["get", "radius"], 2],
-            "circle-color": "#fffacd",
-            "circle-opacity": ["*", ["get", "opacity"], 0.3],
-            "circle-blur": 0.5,
-          },
-        });
-
-        map.addLayer({
-          id: "lightning-glow-inner",
-          type: "circle",
-          source: "lightning",
-          paint: {
-            "circle-radius": ["get", "radius"],
-            "circle-color": "#ffff00",
-            "circle-opacity": ["get", "opacity"],
-            "circle-blur": 0.3,
-          },
-        });
-
-        map.addLayer({
-          id: "lightning-core",
-          type: "circle",
-          source: "lightning",
-          paint: {
-            "circle-radius": ["*", ["get", "radius"], 0.4],
-            "circle-color": "#ffffff",
-            "circle-opacity": ["get", "opacity"],
-          },
-        });
-      } catch (e) {
-        console.error("Failed to add lightning layers:", e);
-      }
-
+      clearTimeout(timeout);
+      record("Map startup", "ready", started, Date.now());
       // Mark map as loaded so the frames effect can add radar layers
       mapLoaded.value = true;
     });
@@ -990,6 +768,8 @@ function MapLibreRadarMap(
     mapInstance.current = map;
 
     return () => {
+      clearTimeout(timeout);
+      baseTracker?.stop();
       clearTimeout(saveTimer);
       if (mapInstance.current) {
         mapInstance.current.remove();
@@ -1008,7 +788,13 @@ function MapLibreRadarMap(
       if (!map) return;
       const covered = (e as CustomEvent<{ covered: number }>).detail?.covered ??
         0;
-      map.setPadding({ top: 96, right: 16, bottom: covered, left: 16 });
+      const rail = (e as CustomEvent).detail?.axis === "inline";
+      map.setPadding({
+        top: 96,
+        right: rail ? covered : 16,
+        bottom: rail ? 0 : covered,
+        left: 16,
+      });
       map.resize();
     }
     // The controller stops dispatching when the deck deactivates, so a
@@ -1041,235 +827,6 @@ function MapLibreRadarMap(
     return () => globalThis.removeEventListener("orientationchange", onOrient);
   }, []);
 
-  // Add/update radar frame layers when frames change — without recreating the map
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !mapLoaded.value || frames.value.length === 0) return;
-
-    // Remove old radar frame layers and sources
-    for (let i = 0; i < radarFrameCount.current; i++) {
-      if (map.getLayer(`radar-layer-${i}`)) map.removeLayer(`radar-layer-${i}`);
-      if (map.getSource(`radar-${i}`)) map.removeSource(`radar-${i}`);
-    }
-
-    // Add new radar frame layers (insert below labels layer)
-    frames.value.forEach((frame: RadarFrame, idx: number) => {
-      map.addSource(`radar-${idx}`, {
-        type: "raster",
-        tiles: [frame.tileUrl],
-        tileSize: 256,
-      });
-
-      const isOldestFrame = idx === frames.value.length - 1;
-      map.addLayer(
-        {
-          id: `radar-layer-${idx}`,
-          type: "raster",
-          source: `radar-${idx}`,
-          // See setCoarseFrameVisibility(): opacity 0 does not stop tile
-          // fetching, so on touch we start every non-visible frame hidden.
-          layout: coarse && !isOldestFrame
-            ? { visibility: "none" }
-            : { visibility: "visible" },
-          paint: {
-            "raster-opacity": isOldestFrame ? 0.7 : 0,
-            "raster-opacity-transition": { duration: 400, delay: 0 },
-          },
-        },
-        "carto-labels-layer", // Insert below labels
-      );
-    });
-
-    radarFrameCount.current = frames.value.length;
-
-    // Initialize frame state — show oldest frame first
-    const oldestFrameIdx = frames.value.length - 1;
-    frameIndex.value = oldestFrameIdx;
-    prevFrameIndex.current = oldestFrameIdx;
-    updateTimestamp(frames.value[oldestFrameIdx].timestamp);
-
-    if (!animationReady.value) {
-      setTimeout(() => {
-        animationReady.value = true;
-        // Reduced motion: never auto-play. The loop stays fully operable from
-        // the transport controls.
-        if (!reduceMotion) isPlaying.value = true;
-      }, 1500);
-    }
-  }, [frames.value, mapLoaded.value]);
-
-  // Layer visibility - responds IMMEDIATELY to layer changes (separate from animation)
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !mapLoaded.value) return;
-
-    // Detect if we're switching to a different layer type
-    const switchingLayer = prevLayer.current !== activeLayer.value;
-    const switchingToStatic = switchingLayer && activeLayer.value !== "radar";
-
-    // Show loading indicator when switching to static layers (they need to load tiles)
-    if (switchingToStatic) {
-      layerLoading.value = true;
-
-      // Listen for map idle to know when tiles are loaded
-      const onIdle = () => {
-        layerLoading.value = false;
-        map.off("idle", onIdle);
-      };
-      map.on("idle", onIdle);
-
-      // Fallback timeout in case idle never fires
-      setTimeout(() => {
-        layerLoading.value = false;
-        map.off("idle", onIdle);
-      }, 5000);
-    }
-
-    prevLayer.current = activeLayer.value;
-
-    if (activeLayer.value === "precip") {
-      // Show 24h precip, hide others
-      if (map.getLayer("mrms-precip-layer")) {
-        map.setLayoutProperty("mrms-precip-layer", "visibility", "visible");
-      }
-      if (map.getLayer("mrms-velocity-layer")) {
-        map.setLayoutProperty("mrms-velocity-layer", "visibility", "none");
-      }
-      frames.value.forEach((_, i) => {
-        if (map.getLayer(`radar-layer-${i}`)) {
-          map.setPaintProperty(`radar-layer-${i}`, "raster-opacity", 0);
-        }
-      });
-      setCoarseFrameVisibility(map, -1, -1);
-      timestamp.value = "24h Precipitation Accumulation";
-    } else if (activeLayer.value === "velocity") {
-      // Show echo tops, hide others
-      if (map.getLayer("mrms-velocity-layer")) {
-        map.setLayoutProperty("mrms-velocity-layer", "visibility", "visible");
-      }
-      if (map.getLayer("mrms-precip-layer")) {
-        map.setLayoutProperty("mrms-precip-layer", "visibility", "none");
-      }
-      frames.value.forEach((_, i) => {
-        if (map.getLayer(`radar-layer-${i}`)) {
-          map.setPaintProperty(`radar-layer-${i}`, "raster-opacity", 0);
-        }
-      });
-      setCoarseFrameVisibility(map, -1, -1);
-      timestamp.value = "Echo Tops (Storm Height)";
-    } else {
-      // Show radar, hide static layers
-      if (map.getLayer("mrms-precip-layer")) {
-        map.setLayoutProperty("mrms-precip-layer", "visibility", "none");
-      }
-      if (map.getLayer("mrms-velocity-layer")) {
-        map.setLayoutProperty("mrms-velocity-layer", "visibility", "none");
-      }
-      // Restore current radar frame visibility
-      if (
-        frameIndex.value >= 0 && map.getLayer(`radar-layer-${frameIndex.value}`)
-      ) {
-        setCoarseFrameVisibility(map, frameIndex.value, frameIndex.value);
-        map.setPaintProperty(
-          `radar-layer-${frameIndex.value}`,
-          "raster-opacity",
-          0.7,
-        );
-      }
-      // No loading needed for radar - frames are already loaded
-      layerLoading.value = false;
-    }
-  }, [activeLayer.value, mapLoaded.value]);
-
-  // Animation loop - only runs for radar layer
-  useEffect(() => {
-    // Don't animate for static layers
-    if (activeLayer.value !== "radar") return;
-    if (
-      !isPlaying.value || frames.value.length === 0 || !animationReady.value
-    ) return;
-
-    const map = mapInstance.current;
-    if (!map) return;
-
-    const totalFrames = frames.value.length;
-    // Start from oldest frame (last in array, highest index = furthest back in time)
-    let currentFrame = totalFrames - 1;
-    let timeout: number;
-
-    const animate = () => {
-      if (!map.loaded()) return;
-
-      const prevFrame = prevFrameIndex.current;
-
-      // Make the incoming frame renderable BEFORE its opacity transition
-      // starts, otherwise it pops in mid-fade on touch devices.
-      setCoarseFrameVisibility(map, currentFrame, prevFrame);
-
-      // True cross-fade: only change the previous and current frame
-      // This creates a smooth blend between two frames
-      if (
-        prevFrame >= 0 && prevFrame !== currentFrame &&
-        map.getLayer(`radar-layer-${prevFrame}`)
-      ) {
-        map.setPaintProperty(`radar-layer-${prevFrame}`, "raster-opacity", 0);
-      }
-
-      if (map.getLayer(`radar-layer-${currentFrame}`)) {
-        map.setPaintProperty(
-          `radar-layer-${currentFrame}`,
-          "raster-opacity",
-          0.7,
-        );
-      }
-
-      prevFrameIndex.current = currentFrame;
-
-      // Update timestamp display
-      if (frames.value[currentFrame]) {
-        updateTimestamp(frames.value[currentFrame].timestamp);
-      }
-
-      frameIndex.value = currentFrame;
-    };
-
-    // Frame timing: adjusted by animation speed, 2s pause on current (frame 0)
-    const runAnimation = () => {
-      animate();
-
-      // Move toward present (decrement index since index 0 = current)
-      currentFrame--;
-
-      if (currentFrame < 0) {
-        // We just showed frame 0 (current), pause then restart from oldest
-        currentFrame = totalFrames - 1;
-        timeout = setTimeout(runAnimation, 2000 / animationSpeed.value);
-      } else {
-        const frameDelay = 500 / animationSpeed.value;
-        timeout = setTimeout(runAnimation, frameDelay);
-      }
-    };
-
-    // A backgrounded tab keeps burning timers and tile requests otherwise.
-    const onVisibility = () => {
-      clearTimeout(timeout);
-      if (!document.hidden) runAnimation();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    if (!document.hidden) runAnimation();
-
-    return () => {
-      if (timeout) clearTimeout(timeout);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [
-    isPlaying.value,
-    frames.value,
-    activeLayer.value,
-    animationSpeed.value,
-    animationReady.value,
-  ]);
-
   // Lightning layer management
   useEffect(() => {
     const map = mapInstance.current;
@@ -1278,8 +835,8 @@ function MapLibreRadarMap(
     const layerConfig = getLightningLayerConfig();
 
     // Add or update lightning source and layers
-    if (showLightning.value && lightningStrikes.value.length > 0) {
-      const geojson = generateLightningGeoJSON(lightningStrikes.value);
+    if (showLightning.value && flashes.length > 0) {
+      const geojson = generateLightningGeoJSON(flashes, flashTime);
 
       if (map.getSource("lightning")) {
         // Update existing source
@@ -1312,72 +869,8 @@ function MapLibreRadarMap(
         }
       });
     }
-  }, [showLightning.value, lightningStrikes.value, mapLoaded.value]);
+  }, [showLightning.value, flashes, flashTime, mapLoaded.value]);
 
-  function updateTimestamp(isoString: string) {
-    const date = new Date(isoString);
-    const timeStr = date.toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    });
-    timestamp.value = `Radar: ${timeStr}`;
-  }
-
-  function updateFrameDisplay(idx: number) {
-    const map = mapInstance.current;
-    if (!map || !map.loaded()) return;
-
-    const prevFrame = prevFrameIndex.current;
-
-    setCoarseFrameVisibility(map, idx, prevFrame);
-
-    // Cross-fade: only change previous and new frame
-    if (
-      prevFrame >= 0 && prevFrame !== idx &&
-      map.getLayer(`radar-layer-${prevFrame}`)
-    ) {
-      map.setPaintProperty(`radar-layer-${prevFrame}`, "raster-opacity", 0);
-    }
-
-    if (map.getLayer(`radar-layer-${idx}`)) {
-      map.setPaintProperty(`radar-layer-${idx}`, "raster-opacity", 0.7);
-    }
-
-    prevFrameIndex.current = idx;
-
-    if (frames.value[idx]) {
-      updateTimestamp(frames.value[idx].timestamp);
-    }
-  }
-
-  /**
-   * COARSE POINTERS ONLY — this changes cross-fade behaviour, so it must never
-   * reach the OBS capture.
-   *
-   * StyleLayer.isHidden() in maplibre-gl 4.7.1 checks only minzoom/maxzoom and
-   * layout visibility, so `raster-opacity: 0` does NOT stop tile fetching: all
-   * 11 frame sources stay "used" and refetch NEXRAD tiles on every pan. Hiding
-   * everything except the current and previous frame cuts that to two.
-   * Pass -1/-1 to hide all frames.
-   */
-  function setCoarseFrameVisibility(
-    map: MapLibreMap,
-    current: number,
-    prev: number,
-  ) {
-    if (!coarse) return;
-    for (let i = 0; i < radarFrameCount.current; i++) {
-      const id = `radar-layer-${i}`;
-      if (!map.getLayer(id)) continue;
-      const want = i === current || i === prev ? "visible" : "none";
-      if (map.getLayoutProperty(id, "visibility") !== want) {
-        map.setLayoutProperty(id, "visibility", want);
-      }
-    }
-  }
-
-  // Zoom control handlers
   function handleZoomIn() {
     mapInstance.current?.zoomIn();
   }
@@ -1403,58 +896,21 @@ function MapLibreRadarMap(
   }
 
   // Animation control handlers
-  function handleStepBack() {
-    if (frameIndex.value < frames.value.length - 1) {
-      isPlaying.value = false;
-      frameIndex.value++;
-      updateFrameDisplay(frameIndex.value);
-    }
-  }
-
-  function handleStepForward() {
-    if (frameIndex.value > 0) {
-      isPlaying.value = false;
-      frameIndex.value--;
-      updateFrameDisplay(frameIndex.value);
-    }
-  }
-
-  function handleFrameChange(newFrame: number) {
-    isPlaying.value = false;
-    frameIndex.value = newFrame;
-    updateFrameDisplay(newFrame);
-  }
-
-  if (mapError.value) {
-    return (
-      <div class="radar-container map-error">
-        <h3>Map Unavailable</h3>
-        <p>{mapError.value}</p>
-        <p>
-          Your device or browser appears to have WebGL disabled or unavailable.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div class="radar-container">
       <div ref={mapContainer} class="radar-map" />
 
-      {layerLoading.value && (
-        <div class="layer-loading-overlay">
-          <div class="layer-loading-spinner" />
-          <span class="layer-loading-text">
-            Loading {activeLayer.value === "precip"
-              ? "24h Precipitation"
-              : "Echo Tops"}...
-          </span>
-        </div>
-      )}
-
-      {/* Wind Particle Field Overlay */}
+      {showLightning.value && <LightningOverlay />}
+      <RadarStatus
+        view={view}
+        ready={mapLoaded.value}
+        showWind={windEnabled.value}
+        showZones={showAlertPolygons.value}
+        showReports={stormReportsEnabled.value}
+        showLightning={showLightning.value}
+      />
       <WindField
-        windData={windData.value}
+        windData={windData}
         mapBounds={mapBounds.value ?? {
           north: latitude + 4,
           south: latitude - 4,
@@ -1473,27 +929,13 @@ function MapLibreRadarMap(
       }
       <div class="map-chrome map-chrome--top">
         {
-          /* .radar-timestamp is right-anchored and grows leftward when the LIVE
-            badge appears, so a fixed `right` on .audio-toggle collides with it.
+          /* .radar-timestamp is right-anchored and grows leftward with the timestamp, so a fixed `right` on .audio-toggle collides with it.
             The cluster lays them out as one right-anchored row instead. It is
             `display: contents` below 64rem so the deck's flex rail is
             unaffected. */
         }
         <div class="map-status-cluster">
-          <div class="radar-timestamp">
-            {frameIndex.value === 0 && activeLayer.value === "radar"
-              ? (
-                <div class="live-indicator">
-                  <div class="live-dot" />
-                  <span class="live-text">LIVE</span>
-                  <span class="live-time">
-                    {timestamp.value || "Loading..."}
-                  </span>
-                </div>
-              )
-              : (timestamp.value || "Loading...")}
-          </div>
-
+          <RadarTime view={view} />
           <AudioToggle
             onToggle={(enabled) => {
               if (enabled) audioAlerts.enable();
@@ -1510,7 +952,7 @@ function MapLibreRadarMap(
           windEnabled={windEnabled.value}
           onWindToggle={() => (windEnabled.value = !windEnabled.value)}
           stormReportsEnabled={stormReportsEnabled.value}
-          stormReportCount={stormReports.value.length}
+          stormReportCount={stormReports.length}
           onStormReportsToggle={() => (stormReportsEnabled.value =
             !stormReportsEnabled.value)}
         />
@@ -1523,10 +965,6 @@ function MapLibreRadarMap(
           showMiniMap={showMiniMap}
           showHourly={showHourly}
         />
-
-        {showLightning.value && lightningStrikes.value.length > 0 && (
-          <LightningOverlay strikes={lightningStrikes.value} />
-        )}
       </div>
 
       {/* RIGHT RAIL */}
@@ -1606,8 +1044,8 @@ function MapLibreRadarMap(
         showWind={windEnabled}
         showMiniMap={showMiniMap}
         showHourly={showHourly}
-        stormReportCount={stormReports.value.length}
-        lightningCount={lightningStrikes.value.length}
+        stormReportCount={stormReports.length}
+        lightningCount={flashes.length}
       />
 
       {mapLoaded.value && mapInstance.current && (
@@ -1618,6 +1056,7 @@ function MapLibreRadarMap(
       )}
       {mapLoaded.value && mapInstance.current && (
         <StormReports
+          reports={stormReports}
           map={mapInstance.current}
           visible={stormReportsEnabled.value}
         />

@@ -634,9 +634,13 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
   }
 
   html.web .broadcast-layout .lightning-count {
-    position: static;
-    order: 5;
-    animation: none;
+    position: fixed;
+    top: calc(var(--safe-t) + 108px);
+    left: var(--safe-l);
+    right: auto;
+    z-index: 500;
+    font-size: 11px;
+    padding: 6px 9px;
   }
 
   /* Product chip strip: one tap for the most frequent map action. */
@@ -704,6 +708,7 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
      only when toggled, so the second WebGL context stays on demand. */
   html.web .mini-map-container {
     position: fixed;
+    bottom: auto;
     inset-inline: var(--safe-l) var(--safe-r);
     inset-block-start: calc(var(--safe-t) + 104px);
     width: auto;
@@ -823,11 +828,6 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
     position: static;
     bottom: auto;
     right: auto;
-  }
-
-  html.web .radar-legend-color {
-    min-width: 0;
-    flex: 1 1 0;
   }
 
   html.web .radar-legend-labels {
@@ -1040,11 +1040,6 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
 
   html.web .storm-report-popup[data-anchor="dock"] .popup-arrow,
   html.web .alert-popup[data-anchor="dock"] .popup-arrow {
-    display: none;
-  }
-
-  /* Hover tooltips have no touch equivalent and get stuck on iOS Safari. */
-  html.web .alert-tooltip {
     display: none;
   }
 
@@ -1691,5 +1686,332 @@ html.web :is(.alert-popup, .storm-report-popup) > * {
   html.web .broadcast-layout .sidebar {
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+}
+
+/* County alerts stay available even when the map engine cannot start. */
+html.web .county-alerts {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: 730;
+  min-height: 44px;
+  min-width: 100px;
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  cursor: pointer;
+  background: #101927;
+  color: #eef6ff;
+  border: 1px solid #45617d;
+  border-radius: 9px;
+  padding: 5px 10px;
+  font: 500 13px/1.15 var(--font-body);
+}
+html.web .county-alerts small {
+  font-size: 11px;
+  color: #c5d8ed;
+}
+html.web .county-alerts[data-state="active"] {
+  background: #8a2031;
+  border-color: #ff9898;
+}
+html.web .county-alerts[data-state="failed"] {
+  background: #502f0e;
+  border-color: #ffbc52;
+}
+html.web .county-alerts:is([data-state="active"],[data-state="failed"]) small {
+  color: white;
+}
+html.web .alert-list {
+  margin: auto;
+  width: min(92vw,480px);
+  max-height: 85svh;
+  overflow: auto;
+  color: #ecf4ff;
+  background: #101927;
+  border: 1px solid #415976;
+  border-radius: 16px;
+  padding: 0 18px 18px;
+  line-height: 1.45;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+html.web .alert-list::backdrop {
+  background: rgb(0 5 12 / 68%);
+}
+html.web .alert-list header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  padding: 12px 0;
+  background: #101927;
+}
+html.web .alert-list h2 {
+  font-size: 20px;
+}
+html.web .alert-list header button {
+  font-size: 22px;
+  width: 44px;
+  height: 44px;
+}
+html.web .alert-list article {
+  border-inline-start: 4px solid;
+  margin-top: 12px;
+  background: #1b293b;
+  padding: 12px;
+}
+html.web .alert-list p {
+  margin: 7px 0;
+  color: #cfdeee;
+  white-space: pre-line;
+}
+html.web .alert-list summary {
+  cursor: pointer;
+  padding: 9px 0;
+  color: #89d7ff;
+}
+html.web .feed-log {
+  border-top: 1px solid #374e66;
+  margin-top: 14px;
+  font-size: 14px;
+}
+html.web .feed-log > div {
+  padding: 8px 0;
+  border-bottom: 1px solid #374e66;
+  color: #c0d0e4;
+}
+html.web .feed-log strong {
+  color: white;
+}
+html.web .city-item {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+html.web .city-item small {
+  flex-basis: 100%;
+  font: normal 11px/1.35 var(--font-body);
+  color: #c1ccdd;
+}
+html.web .city-temp {
+  font-size: 14px;
+  margin-right: 0;
+  white-space: normal;
+}
+html.web .data-freshness {
+  display: block;
+}
+html.web .city-hourly-panel > .feed-failure {
+  margin: 12px;
+}
+html.web .grip-label {
+  display: none;
+}
+html.web .alert-ticker > .feed-failure {
+  max-width: 100%;
+}
+html.web .alert-popup[data-anchor="dock"] {
+  left: var(--safe-l);
+  max-height: 45svh;
+  overflow: auto;
+}
+html.web .alert-popup .popup-close {
+  width: 38px;
+  height: 38px;
+}
+html.web .alert-popup {
+  overflow-wrap: anywhere;
+  padding-right: 44px;
+}
+html.web .feed-failure button,
+html.web .map-notices button {
+  min-height: 36px;
+}
+html.web .radar-map.leaflet-container {
+  z-index: 0;
+}
+@media (min-width:64rem) {
+  html.web .broadcast-layout .sidebar {
+    overflow-y: auto;
+  }
+  html.web .sidebar .conditions,
+  html.web .sidebar .city-forecast-list {
+    flex: none;
+    overflow: visible;
+  }
+  html.web .sidebar .city-forecast-list {
+    padding: 12px;
+  }
+  html.web .sidebar .city-item {
+    margin: 0;
+    width: 100%;
+    padding: 8px 1px;
+  }
+  html.web .sidebar .conditions {
+    gap: 8px;
+    padding: 14px;
+  }
+  html.web .sidebar .city-list-header {
+    margin-bottom: 4px;
+  }
+  html.web .sidebar .sun-moon-widget {
+    margin-top: auto;
+  }
+  html.web .clock-time {
+    font-size: 22px;
+  }
+}
+@media (min-width:64rem) and (max-height:950px) {
+  html.web .sidebar .branding {
+    padding: 9px;
+    display: grid;
+    grid-template-columns: 48px 1fr;
+    align-items: center;
+  }
+  html.web .branding .logo {
+    max-width: 48px;
+    max-height: 45px;
+    margin: 0;
+    grid-row: 1/3;
+  }
+  html.web .branding .station-id {
+    font-size: 18px;
+  }
+  html.web .branding .station-name {
+    margin: 0;
+  }
+  html.web .sidebar .conditions {
+    padding: 9px 12px;
+    gap: 5px;
+  }
+  html.web .temperature-value {
+    font-size: 46px;
+  }
+  html.web .weather-icon,
+  html.web .weather-icon svg {
+    height: 44px;
+    width: 48px;
+    min-height: 0;
+    margin: auto;
+  }
+  html.web .conditions-text {
+    font-size: 15px;
+  }
+  html.web .sidebar .city-item {
+    padding: 5px 1px;
+  }
+}
+@media (max-width:63.999rem) {
+  html.web .county-alerts {
+    top: var(--safe-t);
+    left: var(--safe-l);
+    right: auto;
+    min-width: 83px;
+    width: 83px;
+    padding: 4px 2px;
+    font-size: 12px;
+  }
+  html.web .broadcast-layout .radar-timestamp {
+    margin-left: 90px;
+    padding: 6px 4px;
+    white-space: normal;
+    text-align: center;
+  }
+  html.web .broadcast-layout .layer-control {
+    flex-basis: auto;
+    width: fit-content;
+    flex-grow: 0;
+    background: #101927;
+    padding: 3px;
+    border-radius: 8px;
+  }
+  html.web .map-notices {
+    top: calc(var(--safe-t) + 111px);
+    z-index: 525;
+    max-width: calc(100% - 80px);
+    width: max-content;
+    max-height: 26svh;
+  }
+  html.web[data-detent="full"] .map-notices {
+    display: none;
+  }
+  html.web[data-detent="peek"] .grip-label {
+    display: block;
+    color: #e2f2ff;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  html.web[data-detent="peek"] .deck-grip {
+    align-content: center;
+    gap: 6px;
+  }
+  html.web .city-item small {
+    font-size: 12px;
+  }
+  html.web .broadcast-layout .alert-popup[data-anchor="dock"] {
+    z-index: 600;
+  }
+  html.web .map-notices button,
+  html.web .feed-failure button {
+    min-height: 44px;
+  }
+  html.web .deck-sheet-body .radar-text-alt {
+    white-space: normal;
+  }
+}
+@media (max-height:32rem) and (orientation:landscape) {
+  html.web[data-detent="peek"] .grip-label {
+    writing-mode: vertical-rl;
+  }
+  html.web .map-chrome--top {
+    right: 64px;
+  }
+}
+html.web .city-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  color: #ffda94;
+}
+html.web .city-retry button {
+  border: 1px solid #6585a5;
+  color: #fff;
+  background: #20364d;
+  border-radius: 6px;
+  min-height: 36px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+html.web .alert-tooltip {
+  overflow-wrap: anywhere;
+}
+@media (min-width:64rem) {
+  html.web .lightning-count {
+    top: 120px;
+  }
+}
+@media (max-width:63.999rem) and (orientation:portrait) {
+  html.web[data-detent="half"] .map-chrome--rail,
+  html.web[data-detent="half"] .broadcast-layout .zoom-controls {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+}
+
+@media (max-width:63.999rem) {
+  html.web[data-detent="full"] .lightning-count {
+    display: none;
+  }
+  html.web .lightning-count + .map-notices {
+    top: calc(var(--safe-t) + 203px);
+  }
+  html.web .lightning-count {
+    max-width: calc(100vw - 82px);
   }
 }

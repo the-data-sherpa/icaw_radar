@@ -114,20 +114,11 @@ export async function handler(_req: Request): Promise<Response> {
 
     // Fetch from Iowa Environmental Mesonet
     // Get all recent LSRs - we filter by distance anyway
-    const response = await fetch(LSR_URL);
+    const response = await fetch(LSR_URL, {
+      signal: AbortSignal.timeout(8000),
+    });
 
-    if (!response.ok) {
-      console.error(
-        `LSR API returned ${response.status}: ${response.statusText}`,
-      );
-      return new Response(JSON.stringify([]), {
-        headers: {
-          "Content-Type": "application/json",
-          "Cache-Control": "public, max-age=60",
-        },
-      });
-    }
-
+    if (!response.ok) throw Error(`Reports HTTP ${response.status}`);
     const data = await response.json() as LSRGeoJSON;
 
     // Get timestamp for 24 hours ago
@@ -184,11 +175,6 @@ export async function handler(_req: Request): Promise<Response> {
     });
   } catch (error) {
     console.error("Storm reports API error:", error);
-    return new Response(JSON.stringify([]), {
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=60",
-      },
-    });
+    return Response.json({ error: "Reports unavailable" }, { status: 503 });
   }
 }

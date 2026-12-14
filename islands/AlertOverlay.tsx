@@ -1,221 +1,183 @@
-import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
+import { useSignal } from "@preact/signals";
 import { audioAlerts } from "@/lib/audio-alerts.ts";
+import { alerts, diagnostics, eastern, useFeed, zones } from "@/lib/feeds.ts";
+import { FeedStatus } from "@/components/FeedStatus.tsx";
 
-interface Alert {
-  id: string;
-  event: string;
-  headline: string;
-  areaDesc: string;
-  color: string;
-  isEmergency: boolean;
+function Diagnostics() {
+  return (
+    <details class="feed-log">
+      <summary>Data status · this tab</summary>
+      <p>Times in ET. Counts cover this visit.</p>
+      {Object.entries(diagnostics.value).map(([key, m]) => (
+        <div key={key}>
+          <strong>{key} · {m.result}</strong>
+          <div>Attempt {eastern(m.attempt)} · {m.duration} ms</div>
+          <div>Last success {m.success ? eastern(m.success, true) : "—"}</div>
+          {m.source && <div>Source {m.source}</div>}
+          {m.failedTiles > 0 && <div>Failed tiles {m.failedTiles}</div>}
+          <div>Failures {m.failures} · Recoveries {m.recoveries}</div>
+        </div>
+      ))}
+    </details>
+  );
 }
 
-export default function AlertOverlay() {
-  /**
-   * The most recent emergency alert. This deliberately SURVIVES dismissal so
-   * `.deck-alert-chip` can re-open it - an emergency must never become
-   * unreachable. It is only cleared when the alert leaves the feed.
-   */
-  const lastAlert = useSignal<Alert | null>(null);
-  const dismissed = useSignal<Set<string>>(new Set());
-  const visible = useSignal(false);
-  const audioActive = useSignal(false);
-  const audioInitialized = useRef(false);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
-  const chipRef = useRef<HTMLButtonElement | null>(null);
-  const returnFocus = useRef(false);
-
-  // Initialize audio system on mount
+export default function AlertOverlay(
+  { broadcast = false }: { broadcast?: boolean },
+) {
+  useFeed(alerts);
+  const list = alerts.data.value ?? [];
+  const dismissed = useRef(new Set<string>());
+  const current = useSignal("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  const active = list.find((a) => a.id === current.value);
+  const next = list.find((a) => a.isEmergency && !dismissed.current.has(a.id));
   useEffect(() => {
-    if (!audioInitialized.current) {
-      audioAlerts.loadPreference();
-      audioInitialized.current = true;
-    }
+    audioAlerts.loadPreference();
   }, []);
-
-  /** Dismiss the current alert overlay. The chip keeps it re-openable. */
-  function handleDismiss() {
-    const current = lastAlert.value;
-    if (!current) return;
-    returnFocus.current = true;
-    dismissed.value = new Set([...dismissed.value, current.id]);
-    visible.value = false;
-    audioAlerts.clearPlayed(current.id);
-  }
-
   useEffect(() => {
-    let cancelled = false;
-    const timers = new Set<ReturnType<typeof setTimeout>>();
-
-    /** setTimeout that is tracked so it can be cancelled on unmount. */
-    function later(fn: () => void, ms: number) {
-      const id = setTimeout(() => {
-        timers.delete(id);
-        if (!cancelled) fn();
-      }, ms);
-      timers.add(id);
+    for (const id of dismissed.current) {
+      if (!list.some((a) => a.id === id)) dismissed.current.delete(id);
     }
-
-    async function fetchAlerts() {
-      try {
-        const response = await fetch("/api/alerts");
-        if (!response.ok) return;
-
-        const alerts: Alert[] = await response.json();
-        if (cancelled) return;
-
-        const emergencies = alerts.filter((a) => a.isEmergency);
-        const liveIds = new Set(emergencies.map((a) => a.id));
-
-        // Forget dismissals for alerts that have expired out of the feed.
-        if ([...dismissed.value].some((id) => !liveIds.has(id))) {
-          dismissed.value = new Set(
-            [...dismissed.value].filter((id) => liveIds.has(id)),
-          );
-        }
-
-        // The re-open chip must not outlive the alert it points at.
-        if (lastAlert.value && !liveIds.has(lastAlert.value.id)) {
-          lastAlert.value = null;
-          visible.value = false;
-        }
-
-        // Find first emergency alert that hasn't been dismissed
-        const emergency = emergencies.find((a) => !dismissed.value.has(a.id));
-        if (!emergency) return;
-
-        // Already showing this one - do not re-arm timers on every poll.
-        if (lastAlert.value?.id === emergency.id) return;
-
-        lastAlert.value = emergency;
-        visible.value = true;
-
-        // Play audio alert if enabled and not already played for this alert
-        if (audioAlerts.isEnabled() && !audioAlerts.hasPlayed(emergency.id)) {
-          audioActive.value = true;
-          await audioAlerts.playAlert(emergency.event, emergency.id);
-          if (cancelled) return;
-          // Visual feedback duration matches audio pattern
-          later(() => {
-            audioActive.value = false;
-          }, 3000);
-        }
-
-        // Auto-dismiss after 15 seconds. Recoverable via .deck-alert-chip.
-        later(() => {
-          if (visible.value && lastAlert.value?.id === emergency.id) {
-            returnFocus.current = closeRef.current !== null &&
-              document.activeElement === closeRef.current;
-            dismissed.value = new Set([...dismissed.value, emergency.id]);
-            visible.value = false;
-            audioAlerts.clearPlayed(emergency.id);
-          }
-        }, 15000);
-      } catch (e) {
-        console.error("Emergency alert fetch error:", e);
+    if (!active && next && !alerts.failed.value) {
+      dialog.current?.close();
+      current.value = next.id;
+      if (audioAlerts.isEnabled() && !audioAlerts.hasPlayed(next.id)) {
+        audioAlerts.playAlert(next.event, next.id);
       }
     }
-
-    fetchAlerts();
-    const interval = setInterval(fetchAlerts, 30000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-      for (const id of timers) clearTimeout(id);
-      timers.clear();
-    };
-  }, []);
-
-  // Escape closes; focus moves into the overlay on open and back to the chip.
+  }, [alerts.data.value, alerts.failed.value, current.value]);
   useEffect(() => {
-    if (visible.value) {
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          handleDismiss();
-        }
-      };
-      document.addEventListener("keydown", onKeyDown);
-      closeRef.current?.focus();
-      return () => document.removeEventListener("keydown", onKeyDown);
-    }
-    if (returnFocus.current) {
-      returnFocus.current = false;
-      chipRef.current?.focus();
-    }
-  }, [visible.value]);
-
-  const alert = lastAlert.value;
-  if (!alert) {
-    return null;
-  }
-
-  if (!visible.value) {
-    return (
-      <button
-        type="button"
-        ref={chipRef}
-        class="deck-alert-chip deck-only"
-        onClick={() => {
-          visible.value = true;
-        }}
-        aria-label={`Reopen ${alert.event} alert`}
-      >
-        {alert.event}
-      </button>
-    );
-  }
-
-  // Determine icon based on event type
-  let icon = "!";
-  if (alert.event.toLowerCase().includes("tornado")) {
-    icon = "T";
-  } else if (alert.event.toLowerCase().includes("thunderstorm")) {
-    icon = "ST";
-  } else if (alert.event.toLowerCase().includes("flood")) {
-    icon = "FL";
-  }
-
-  /**
-   * Click-anywhere dismissal is a fine-pointer affordance only. On a touch
-   * screen an accidental tap during a tornado warning must not destroy it.
-   */
-  function handleSurfaceClick() {
-    if (typeof globalThis.matchMedia !== "function") return;
-    if (!globalThis.matchMedia("(hover: hover) and (pointer: fine)").matches) {
-      return;
-    }
-    handleDismiss();
-  }
-
+    if (!active) return;
+    const id = active.id;
+    const dismiss = () => {
+      dismissed.current.add(id);
+      current.value = "";
+      trigger.current?.focus();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        close.current?.focus();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        dismiss();
+      }
+    };
+    close.current?.focus();
+    const timer = setTimeout(dismiss, 15000);
+    document.addEventListener("keydown", key);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("keydown", key);
+    };
+  }, [active?.id]);
+  const failed = alerts.failed.value;
+  const checked = alerts.checked.value;
   return (
-    <div
-      class={`alert-overlay ${audioActive.value ? "audio-active" : ""}`}
-      // @ts-ignore - CSS custom property
-      style={{ "--alert-color": alert.color }}
-      onClick={handleSurfaceClick}
-    >
-      <div class="alert-overlay-content" role="alert">
-        <div class="alert-overlay-icon" style={{ color: alert.color }}>
-          {icon}
+    <>
+      {!broadcast && (
+        <>
+          <button
+            ref={trigger}
+            type="button"
+            class="county-alerts"
+            data-state={failed ? "failed" : list.length ? "active" : "normal"}
+            aria-haspopup="dialog"
+            onClick={() => dialog.current?.showModal()}
+          >
+            <strong aria-live="polite">
+              {failed
+                ? "Alerts ⚠"
+                : checked
+                ? `Alerts (${list.length})`
+                : "Checking…"}
+            </strong>
+            <small>
+              {failed
+                ? "Check failed"
+                : checked
+                ? eastern(checked) + " ET"
+                : "Iredell"}
+            </small>
+          </button>
+          <dialog
+            class="alert-list"
+            ref={dialog}
+            aria-labelledby="county-title"
+          >
+            <header>
+              <h2 id="county-title">Iredell County alerts</h2>
+              <button
+                type="button"
+                onClick={() => dialog.current?.close()}
+                aria-label="Close alerts"
+              >
+                ×
+              </button>
+            </header>
+            <FeedStatus feed={alerts} />
+            {!failed && !!checked && <p>Checked {eastern(checked, true)} ET</p>}
+            {zones.failed.value && <FeedStatus feed={zones} />}
+            {failed && list.length > 0 && (
+              <strong>Last known alerts · status unconfirmed</strong>
+            )}
+            {!failed && !!checked && !list.length && (
+              <p>No active alerts for Iredell County.</p>
+            )}
+            {list.map((a) => (
+              <article key={a.id} style={{ borderLeftColor: a.color }}>
+                <h3>{a.event}</h3>
+                <p>{a.areaDesc}</p>
+                <strong>Expires {eastern(a.expires, true)} ET</strong>
+                <p>{a.headline}</p>
+                {a.description && (
+                  <details>
+                    <summary>Full bulletin</summary>
+                    <p>{a.description}</p>
+                  </details>
+                )}
+              </article>
+            ))}
+            <Diagnostics />
+          </dialog>
+        </>
+      )}
+      {active && (
+        <div class="alert-overlay" style={{ "--alert-color": active.color }}>
+          <div class="alert-overlay-content" role="alert">
+            <div class="alert-overlay-icon">!</div>
+            <div class="alert-overlay-event">{active.event}</div>
+            <div class="alert-overlay-headline">{active.headline}</div>
+            <div class="alert-overlay-area">
+              {active.areaDesc} · Expires {eastern(active.expires, true)} ET
+            </div>
+            {failed && (
+              <p>Alert check failed · Showing last known information</p>
+            )}
+            <div class="alert-overlay-dismiss">
+              Press Escape or close to return to radar
+            </div>
+          </div>
+          <button
+            type="button"
+            class="alert-overlay-close"
+            ref={close}
+            aria-label="Dismiss alert"
+            onClick={() => {
+              dismissed.current.add(active.id);
+              current.value = "";
+              trigger.current?.focus();
+            }}
+          >
+            ×
+          </button>
         </div>
-        <div class="alert-overlay-event" style={{ color: alert.color }}>
-          {alert.event}
-        </div>
-        <div class="alert-overlay-headline">{alert.headline}</div>
-        <div class="alert-overlay-area">{alert.areaDesc}</div>
-        <div class="alert-overlay-dismiss">Press Escape or tap Close</div>
-      </div>
-      <button
-        type="button"
-        ref={closeRef}
-        class="alert-overlay-close"
-        onClick={handleDismiss}
-        aria-label="Dismiss alert"
-      >
-        X
-      </button>
-    </div>
+      )}
+    </>
   );
 }

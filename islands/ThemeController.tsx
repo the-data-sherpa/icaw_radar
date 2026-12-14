@@ -4,7 +4,8 @@
  * Uses sunrise/sunset data from the astronomy API
  */
 
-import { useEffect, useRef } from "preact/hooks";
+import { sky, useFeed } from "@/lib/feeds.ts";
+import { useEffect } from "preact/hooks";
 import { useSignal } from "@preact/signals";
 import {
   applyTheme,
@@ -20,67 +21,33 @@ interface ThemeControllerProps {
   showIndicator?: boolean;
 }
 
-interface AstronomyData {
-  sunrise: string;
-  sunset: string;
-  sunriseHour: number;
-  sunsetHour: number;
-}
-
 export default function ThemeController({
   latitude,
   longitude,
   showIndicator = false,
 }: ThemeControllerProps) {
   const currentMode = useSignal<ThemeMode>("night");
-  const intervalRef = useRef<number | null>(null);
-
+  const sun = useFeed(sky).data.value;
   useEffect(() => {
-    async function updateTheme() {
-      const now = new Date();
-      const hour = now.getHours() + now.getMinutes() / 60;
-
-      let sunrise: number;
-      let sunset: number;
-
-      try {
-        const res = await fetch("/api/astronomy");
-        if (res.ok) {
-          const data: AstronomyData = await res.json();
-          sunrise = data.sunriseHour;
-          sunset = data.sunsetHour;
-        } else {
-          throw new Error("API unavailable");
-        }
-      } catch {
-        // Fallback to calculated times
-        const dayOfYear = getDayOfYear(now);
-        const times = calculateSunTimes(latitude, dayOfYear);
-        sunrise = times.sunrise;
-        sunset = times.sunset;
-      }
-
-      const mode = getThemeForTime(hour, sunrise, sunset);
-
-      // Only update if mode changed
-      if (mode !== currentMode.value) {
-        currentMode.value = mode;
-        applyTheme(mode);
-      }
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "America/New_York",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(now).split(":").map(Number);
+    const hour = parts[0] + parts[1] / 60;
+    const fallback = calculateSunTimes(latitude, getDayOfYear(now));
+    const mode = getThemeForTime(
+      hour,
+      sun?.sunriseHour ?? fallback.sunrise,
+      sun?.sunsetHour ?? fallback.sunset,
+    );
+    if (mode !== currentMode.value) {
+      currentMode.value = mode;
+      applyTheme(mode);
     }
-
-    // Initial update
-    updateTheme();
-
-    // Update every 5 minutes
-    intervalRef.current = setInterval(updateTheme, 300000) as unknown as number;
-
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
-    };
-  }, [latitude, longitude]);
+  }, [sun, latitude, longitude]);
 
   // Indicator component for debugging/display
   if (!showIndicator) {

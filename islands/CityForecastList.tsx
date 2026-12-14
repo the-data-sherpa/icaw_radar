@@ -1,32 +1,29 @@
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 
-interface CityWeather {
-  name: string;
-  lat: number;
-  lon: number;
-  temp: number | string;
-  unit: string;
-  icon: string | null;
-  conditions: string;
-}
-
-interface HourData {
-  hour: string;
-  temp: number;
-  precipChance: number;
-  icon: string;
-  conditions: string;
-  isNow: boolean;
-}
-
+import {
+  eastern,
+  hourlyFeed,
+  temperature,
+  useFeed,
+  weatherFeed,
+} from "@/lib/feeds.ts";
+import { FeedStatus } from "@/components/FeedStatus.tsx";
 const CITIES = [
   { name: "Statesville", lat: 35.7826, lon: -80.8873 },
   { name: "Mooresville", lat: 35.5849, lon: -80.8101 },
   { name: "Troutman", lat: 35.7007, lon: -80.8881 },
   { name: "Harmony", lat: 35.9570, lon: -80.7710 },
   { name: "Love Valley", lat: 35.9899, lon: -80.9881 },
-];
+].map(({ name, lat, lon }) => {
+  const query = `?lat=${lat}&lon=${lon}`;
+  return {
+    name,
+    conditions: weatherFeed(name, query),
+    forecast: hourlyFeed(name + " hourly", query),
+  };
+});
+type City = typeof CITIES[number];
 
 // Map icon codes to emoji for display
 const ICON_MAP: Record<string, string> = {
@@ -52,229 +49,158 @@ function getIconEmoji(icon: string): string {
 }
 
 export default function CityForecastList() {
-  const forecasts = useSignal<CityWeather[]>([]);
-  const loading = useSignal(true);
-  const selectedCity = useSignal<CityWeather | null>(null);
-  const hourlyData = useSignal<HourData[]>([]);
-  const hourlyLoading = useSignal(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
+  const selectedCity = useSignal<City | null>(null);
+  const origin = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    async function fetchForecasts() {
-      loading.value = true;
-      const results: CityWeather[] = [];
-
-      for (const city of CITIES) {
-        try {
-          const res = await fetch(
-            `/api/weather?lat=${city.lat}&lon=${city.lon}`,
-          );
-          if (res.ok) {
-            const data = await res.json();
-            results.push({
-              name: city.name,
-              lat: city.lat,
-              lon: city.lon,
-              temp: data.temperature,
-              unit: data.temperatureUnit,
-              icon: data.icon,
-              conditions: data.conditions,
-            });
-          } else {
-            results.push({
-              name: city.name,
-              lat: city.lat,
-              lon: city.lon,
-              temp: "--",
-              unit: "",
-              icon: null,
-              conditions: "Error",
-            });
-          }
-        } catch (e) {
-          console.error(`Failed to fetch for ${city.name}`, e);
-          results.push({
-            name: city.name,
-            lat: city.lat,
-            lon: city.lon,
-            temp: "--",
-            unit: "",
-            icon: null,
-            conditions: "Error",
-          });
+    let stopped = false;
+    let running = false;
+    async function load(incompleteOnly = false) {
+      if (document.hidden || running) return;
+      running = true;
+      const queue = CITIES.filter(({ conditions: f }) =>
+        !incompleteOnly || f.failed.peek() || f.data.peek()?.temperature == null
+      );
+      async function worker() {
+        while (!stopped && queue.length) {
+          await queue.shift()!.conditions.refresh();
         }
-        await new Promise((r) => setTimeout(r, 200));
       }
-      forecasts.value = results;
-      loading.value = false;
+      await Promise.all([worker(), worker(), worker()]);
+      running = false;
     }
-
-    fetchForecasts();
-    const interval = setInterval(fetchForecasts, 300000);
-    return () => clearInterval(interval);
+    load();
+    const timer = setInterval(load, 120000);
+    const retry = setInterval(() => load(true), 30000);
+    const resume = () => load();
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      clearInterval(retry);
+      document.removeEventListener("visibilitychange", resume);
+    };
   }, []);
-
-  // Fetch hourly data when city is selected
   useEffect(() => {
-    if (!selectedCity.value) {
-      hourlyData.value = [];
-      return;
-    }
-
-    async function fetchHourly() {
-      hourlyLoading.value = true;
-      try {
-        const { lat, lon } = selectedCity.value!;
-        const res = await fetch(`/api/hourly?lat=${lat}&lon=${lon}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data)) {
-            hourlyData.value = data;
-          }
-        }
-      } catch (e) {
-        console.error("Failed to fetch hourly:", e);
-        hourlyData.value = [];
-      } finally {
-        hourlyLoading.value = false;
-      }
-    }
-
-    fetchHourly();
+    if (selectedCity.value) close.current?.focus({ preventScroll: true });
   }, [selectedCity.value]);
-
-  // Scroll to "Now" when hourly data loads
-  useEffect(() => {
-    if (hourlyData.value.length > 0 && scrollRef.current) {
-      const nowItem = scrollRef.current.querySelector(".city-hourly-item.now");
-      if (nowItem) {
-        nowItem.scrollIntoView({ behavior: "smooth", inline: "start" });
-      }
-    }
-  }, [hourlyData.value]);
-
-  function handleCityClick(city: CityWeather) {
-    if (selectedCity.value?.name === city.name) {
-      // Toggle off if same city clicked
-      selectedCity.value = null;
-    } else {
-      selectedCity.value = city;
-    }
-  }
-
   function handleClose() {
     selectedCity.value = null;
+    origin.current?.focus({ preventScroll: true });
   }
-
-  if (loading.value && forecasts.value.length === 0) {
-    return <div class="city-list-loading">Loading forecasts...</div>;
-  }
-
   return (
     <div class="city-forecast-list">
       <h3 class="city-list-header">Iredell Outlook</h3>
       <div class="city-list-items">
-        {forecasts.value.map((city) => (
-          <button
-            key={city.name}
-            type="button"
-            class={`city-item ${
-              selectedCity.value?.name === city.name ? "selected" : ""
-            }`}
-            aria-expanded={selectedCity.value?.name === city.name}
-            aria-controls="city-hourly-panel"
-            onClick={() => handleCityClick(city)}
-          >
-            <span class="city-name">{city.name}</span>
-            <span class="city-temp">
-              {city.temp}
-              {city.unit}
-            </span>
-            {city.icon && (
-              <img src={city.icon} alt={city.conditions} class="city-icon" />
-            )}
-          </button>
-        ))}
+        {CITIES.map((city) => {
+          const feed = city.conditions;
+          const reading = feed.data.value;
+          const selected = selectedCity.value === city;
+          return (
+            <div key={city.name}>
+              <button
+                type="button"
+                class={`city-item ${selected ? "selected" : ""}`}
+                aria-expanded={selected}
+                aria-controls="city-hourly-panel"
+                onClick={(e) => {
+                  origin.current = e.currentTarget;
+                  selectedCity.value = selected ? null : city;
+                }}
+              >
+                <span class="city-name">{city.name}</span>
+                <span class="city-temp">
+                  {reading
+                    ? temperature(reading.temperature, reading.temperatureUnit)
+                    : feed.failed.value
+                    ? ""
+                    : "…"}
+                </span>
+                {reading && (
+                  <small>
+                    {reading.stationName} ·{" "}
+                    {eastern(reading.observationTime, true)} ET
+                  </small>
+                )}
+              </button>
+              {feed.failed.value && (
+                <span class="city-retry" role="status">
+                  {reading ? "Refresh failed" : "Unavailable"}{" "}
+                  <button
+                    type="button"
+                    aria-label={`Retry ${city.name} weather`}
+                    onClick={feed.refresh}
+                    disabled={feed.loading.value}
+                  >
+                    {feed.loading.value ? "Retrying…" : "Retry"}
+                  </button>
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
-
-      {/* Slide-out Hourly Panel */}
       <div
         id="city-hourly-panel"
         class={`city-hourly-panel ${selectedCity.value ? "open" : ""}`}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") handleClose();
+        }}
       >
         {selectedCity.value && (
           <>
             <div class="city-hourly-header">
               <span class="city-hourly-title">
-                {selectedCity.value.name} Hourly
+                {selectedCity.value.name} hourly · ET
               </span>
               <button
+                ref={close}
                 type="button"
                 class="city-hourly-close"
                 onClick={handleClose}
-                aria-label="Close"
+                aria-label="Close hourly forecast"
               >
-                &times;
+                ×
               </button>
             </div>
-
-            {hourlyLoading.value
-              ? <div class="city-hourly-loading">Loading...</div>
-              : (
-                <div class="city-hourly-scroll" ref={scrollRef}>
-                  {hourlyData.value.map((h, i) => {
-                    // Detect day transition (12 AM = midnight = new day)
-                    const showDaySeparator = i > 0 && h.hour === "12 AM";
-                    const today = new Date();
-                    const tomorrow = new Date(today);
-                    tomorrow.setDate(tomorrow.getDate() + 1);
-                    const dayLabel = tomorrow.toLocaleDateString("en-US", {
-                      weekday: "short",
-                      month: "short",
-                      day: "numeric",
-                    });
-
-                    return (
-                      <>
-                        {showDaySeparator && (
-                          <div class="city-hourly-day-separator tomorrow">
-                            Tomorrow — {dayLabel}
-                          </div>
-                        )}
-                        <div
-                          key={i}
-                          class={`city-hourly-item ${h.isNow ? "now" : ""}`}
-                        >
-                          <span class="city-hourly-time">
-                            {h.isNow ? "Now" : h.hour}
-                          </span>
-                          <span class="city-hourly-icon">
-                            {getIconEmoji(h.icon)}
-                          </span>
-                          <span class="city-hourly-temp">{h.temp}&deg;</span>
-                          {h.precipChance > 0 && (
-                            <span class="city-hourly-precip">
-                              <span class="drop">💧</span>
-                              {h.precipChance}%
-                            </span>
-                          )}
-                          {
-                            /* Conditions text was title-only, i.e. unreachable
-                            on touch. The emoji is not an equivalent: ICON_MAP
-                            collapses drizzle/rain/showers onto one glyph. */
-                          }
-                          <span class="city-hourly-conditions">
-                            {h.conditions}
-                          </span>
-                        </div>
-                      </>
-                    );
-                  })}
-                </div>
-              )}
+            <CityHours
+              key={selectedCity.value.name}
+              city={selectedCity.value}
+            />
           </>
         )}
       </div>
     </div>
+  );
+}
+function CityHours({ city }: { city: City }) {
+  const feed = useFeed(city.forecast);
+  const hours = feed.data.value ?? [];
+  return (
+    <>
+      <FeedStatus feed={feed} />
+      <div class="city-hourly-scroll">
+        {hours.map((h, i) => (
+          <div key={h.timestamp}>
+            {i > 0 && h.day !== hours[i - 1].day && (
+              <div class="city-hourly-day-separator tomorrow">{h.day}</div>
+            )}
+            <div class={`city-hourly-item ${h.isNow ? "now" : ""}`}>
+              <span class="city-hourly-time">
+                {h.isNow && !feed.failed.value ? "Now" : h.hour}
+              </span>
+              <span class="city-hourly-icon" title={h.conditions}>
+                {getIconEmoji(h.icon)}
+              </span>
+              <span class="city-hourly-temp">{temperature(h.temp, "°")}</span>
+              {(h.precipChance ?? 0) > 0 && (
+                <span class="city-hourly-precip">💧 {h.precipChance}%</span>
+              )}
+              <span class="city-hourly-conditions">{h.conditions}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }

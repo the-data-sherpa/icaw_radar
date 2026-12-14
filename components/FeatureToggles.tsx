@@ -1,3 +1,4 @@
+import { layerStatus } from "@/components/RadarStatus.tsx";
 import { type Signal, useSignal } from "@preact/signals";
 
 interface FeatureTogglesProps {
@@ -81,7 +82,10 @@ export function FeatureToggles(props: FeatureTogglesProps) {
                 <span class="icon" aria-hidden="true">
                   {f.icon}
                 </span>
-                <span class="label">{f.label}</span>
+                <span class="label">
+                  {f.label}
+                  {layerStatus(f.label, f.signal.value)}
+                </span>
                 {off && (
                   <span class="deck-unsupported-note">
                     Not available without WebGL

@@ -1,67 +1,15 @@
-import { useSignal } from "@preact/signals";
-import { useEffect } from "preact/hooks";
-
-interface AstronomyData {
-  sunrise: string;
-  sunset: string;
-  sunriseHour: number;
-  sunsetHour: number;
-  moonPhase: string;
-  moonEmoji: string;
-  moonIllumination: number;
-  isDaytime: boolean;
-  sunProgress: number;
-  solarNoon: string;
-  dayLength: string;
-}
-
+import { sky, useFeed } from "@/lib/feeds.ts";
+import { FeedStatus } from "@/components/FeedStatus.tsx";
 export default function SunMoonWidget() {
-  const data = useSignal<AstronomyData | null>(null);
-  const loading = useSignal(true);
-  const error = useSignal<string | null>(null);
-
-  useEffect(() => {
-    async function fetchData() {
-      try {
-        const res = await fetch("/api/astronomy");
-        if (!res.ok) {
-          throw new Error("Failed to fetch astronomy data");
-        }
-        data.value = await res.json();
-        error.value = null;
-      } catch (e) {
-        console.error("Astronomy fetch error:", e);
-        // Don't clear existing data on refresh failure
-        if (!data.value) {
-          error.value = "Unable to load data";
-        }
-      } finally {
-        loading.value = false;
-      }
-    }
-
-    fetchData();
-    // Refresh every minute to update sun position
-    const interval = setInterval(fetchData, 60000);
-    return () => clearInterval(interval);
-  }, []);
-
-  if (loading.value) {
+  useFeed(sky);
+  const d = sky.data.value;
+  if (!d) {
     return (
       <div class="sun-moon-widget">
-        <div class="sun-moon-loading">
-          <div class="loading-spinner" />
-        </div>
+        <FeedStatus feed={sky} />
       </div>
     );
   }
-
-  if (error.value || !data.value) {
-    return null; // Fail silently - not critical
-  }
-
-  const d = data.value;
-
   // Calculate sun position on the arc using quadratic bezier math
   // Arc: M 10 50 Q 60 -5 110 50
   // For bezier: P = (1-t)^2 * P0 + 2(1-t)t * P1 + t^2 * P2
@@ -75,6 +23,7 @@ export default function SunMoonWidget() {
 
   return (
     <div class="sun-moon-widget">
+      <FeedStatus feed={sky} />
       {/* Sun Arc Visualization */}
       <div class="sun-arc">
         <svg

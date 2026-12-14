@@ -90,7 +90,7 @@ export function AnimationControls({
             value={Math.max(0, sliderMax - frameIndex)}
             aria-label="Radar loop time"
             aria-valuetext={frameIndex === 0
-              ? "Now"
+              ? "Latest frame"
               : `${frameIndex * 5} minutes ago`}
             onInput={(e) => {
               const v = Number((e.currentTarget as HTMLInputElement).value);
@@ -102,7 +102,7 @@ export function AnimationControls({
         </div>
         <div class="timeline-labels">
           <span>-50m</span>
-          <span>NOW</span>
+          <span>Latest</span>
         </div>
       </div>
 

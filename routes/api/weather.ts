@@ -31,7 +31,9 @@ export async function handler(req: Request): Promise<Response> {
     return new Response(JSON.stringify(conditions), {
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=60",
+        "Cache-Control": conditions.temperature === null
+          ? "no-store"
+          : "public, max-age=30",
       },
     });
   } catch (error) {

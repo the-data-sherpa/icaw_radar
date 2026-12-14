@@ -8,21 +8,24 @@ export async function handler(req: Request): Promise<Response> {
     const state = url.searchParams.get("state") ||
       (await loadConfig()).location.state;
 
-    const geojson = await getAlertGeoJSON(state);
-
+    const { collection: geojson, checked } = await getAlertGeoJSON(state);
     return new Response(JSON.stringify(geojson), {
       headers: {
         "Content-Type": "application/geo+json",
-        "Cache-Control": "public, max-age=30",
+        "Cache-Control": "no-store",
+        "X-Checked-At": String(checked),
       },
     });
   } catch (error) {
     console.error("Alert geo API error:", error);
     return new Response(
-      JSON.stringify({ type: "FeatureCollection", features: [] }),
+      JSON.stringify({ error: "Alert zones unavailable" }),
       {
-        status: 500,
-        headers: { "Content-Type": "application/geo+json" },
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/geo+json",
+        },
       },
     );
   }

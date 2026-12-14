@@ -1,89 +1,41 @@
-import { useSignal } from "@preact/signals";
-import { useEffect } from "preact/hooks";
 import { NewsTicker } from "./NewsTicker.tsx";
+import { alerts, eastern, temperature, useFeed, weather } from "@/lib/feeds.ts";
 
-interface StreamOverlayProps {
-  className?: string;
-}
-
-export default function StreamOverlay({ className }: StreamOverlayProps) {
-  const tickerItems = useSignal<string[]>([]);
-
-  useEffect(() => {
-    async function fetchData() {
-      try {
-        const [weatherRes, alertsRes] = await Promise.all([
-          fetch("/api/weather"),
-          fetch("/api/alerts"),
-        ]);
-
-        const items: string[] = [];
-
-        if (weatherRes.ok) {
-          const weather = await weatherRes.json();
-          items.push(
-            `CURRENTLY: ${weather.temperature}${weather.temperatureUnit} ${weather.conditions.toUpperCase()}  ///  WIND: FROM ${weather.windDirection} ${weather.windSpeed} MPH`,
-          );
-          // Add additional spacing or items
-          if (weather.feelsLike && weather.feelsLike !== weather.temperature) {
-            items.push(
-              `FEELS LIKE: ${weather.feelsLike}${weather.temperatureUnit}`,
-            );
-          }
-        }
-
-        if (alertsRes.ok) {
-          const alerts = await alertsRes.json();
-          if (Array.isArray(alerts) && alerts.length > 0) {
-            // deno-lint-ignore no-explicit-any
-            alerts.forEach((alert: any) => {
-              if (typeof alert === "string") {
-                items.push(`ALERT: ${alert.toUpperCase()}`);
-              } else {
-                items.push(
-                  `ALERT: ${alert.event.toUpperCase()} - ${alert.areaDesc}`,
-                );
-              }
-            });
-          }
-        }
-
-        if (items.length === 0) {
-          items.push("IREDELL COUNTY WEATHER RADAR");
-        }
-
-        tickerItems.value = items;
-      } catch (e) {
-        console.error("Failed to fetch stream data", e);
-      }
-    }
-
-    fetchData();
-    const interval = setInterval(fetchData, 60000);
-    return () => clearInterval(interval);
-  }, []);
-
-  // If className is provided, use it (grid layout).
-  // If not, use fixed position (stream layout - deprecated but keeping compat for now)
-  if (className) {
-    return (
-      <div class={className}>
-        <NewsTicker items={tickerItems.value} speed={100} />
-      </div>
+export default function StreamOverlay({ className }: { className?: string }) {
+  useFeed(alerts);
+  useFeed(weather);
+  const c = weather.data.value;
+  const items = (alerts.data.value ?? []).map((a) =>
+    `${
+      alerts.failed.value ? "Last known alert" : "Alert"
+    } · ${a.event} · ${a.areaDesc}`
+  );
+  if (alerts.failed.value) items.unshift("Iredell alert check failed");
+  if (weather.failed.value) items.push("Weather update failed");
+  if (c) {
+    const wind = c.windSpeed === null
+      ? "Wind unavailable"
+      : c.windSpeed === 0
+      ? "Calm"
+      : `Wind ${c.windDirection} ${c.windSpeed} mph`;
+    items.push(
+      [
+        temperature(c.temperature, c.temperatureUnit),
+        c.conditions !== "Unknown" && c.conditions,
+        wind,
+        `Observed ${eastern(c.observationTime, true)} ET`,
+      ].filter(Boolean).join(" · "),
     );
+    if (c.feelsLike != null && c.feelsLike !== c.temperature) {
+      items.push("Feels like " + temperature(c.feelsLike, c.temperatureUnit));
+    }
   }
-
   return (
-    <div
-      style={{
-        position: "fixed",
-        bottom: 0,
-        left: 0,
-        width: "100%",
-        zIndex: 1000,
-      }}
-    >
-      <NewsTicker items={tickerItems.value} speed={100} />
+    <div class={className}>
+      <NewsTicker
+        items={items.length ? items : ["Checking Iredell weather…"]}
+        speed={100}
+      />
     </div>
   );
 }

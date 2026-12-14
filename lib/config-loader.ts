@@ -1,3 +1,4 @@
+import settings from "../config/settings.json" with { type: "json" };
 export interface LocationConfig {
   latitude: number;
   longitude: number;
@@ -22,44 +23,7 @@ export interface AppConfig {
   display: DisplayConfig;
 }
 
-let cachedConfig: AppConfig | null = null;
-
-export async function loadConfig(): Promise<AppConfig> {
-  if (cachedConfig) {
-    return cachedConfig;
-  }
-
-  try {
-    const configPath = new URL("../config/settings.json", import.meta.url);
-    const configText = await Deno.readTextFile(configPath);
-    cachedConfig = JSON.parse(configText) as AppConfig;
-    return cachedConfig;
-  } catch (error) {
-    console.error("Failed to load config, using defaults:", error);
-    return getDefaultConfig();
-  }
-}
-
-export function getDefaultConfig(): AppConfig {
-  return {
-    location: {
-      latitude: 35.7846,
-      longitude: -80.8883,
-      name: "Statesville",
-      state: "NC",
-    },
-    branding: {
-      stationId: "ICAW",
-      stationName: "Iredell County Alert Weather",
-      logoPath: "/images/icaw-logo.png",
-    },
-    display: {
-      temperatureUnit: "F",
-      timeFormat: "12h",
-    },
-  };
-}
-
-export function clearConfigCache(): void {
-  cachedConfig = null;
+// Bundle settings so the production server does not look under _fresh/server/config.
+export function loadConfig(): Promise<AppConfig> {
+  return Promise.resolve(settings as AppConfig);
 }

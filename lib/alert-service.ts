@@ -91,69 +91,82 @@ export function isEmergencyAlert(event: string, headline: string): boolean {
   return false;
 }
 
-export async function getAlerts(
-  lat: number,
-  lon: number,
-): Promise<WeatherAlert[]> {
-  const cacheKey = `alerts-${lat}-${lon}`;
-  const cached = alertCache.get(cacheKey) as WeatherAlert[] | null;
-  if (cached) {
-    return cached;
-  }
+interface Feature {
+  id: string;
+  geometry: unknown;
+  properties: WeatherAlert & {
+    geocode?: { UGC?: string[]; SAME?: string[] };
+    affectedZones?: string[];
+  };
+}
+interface Bulletin {
+  features: Feature[];
+  checked: number;
+}
+const pending = new Map<string, Promise<Bulletin>>();
 
-  try {
-    const response = await fetch(
-      `${NWS_API_BASE}/alerts/active?point=${lat.toFixed(4)},${lon.toFixed(4)}`,
-      {
-        headers: {
-          "User-Agent": USER_AGENT,
-          Accept: "application/geo+json",
-        },
-      },
-    );
-
-    if (!response.ok) {
-      throw new Error(`NWS API error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    const alerts: WeatherAlert[] = (data.features || []).map(
-      // deno-lint-ignore no-explicit-any
-      (feature: any) => {
-        const props = feature.properties;
-        return {
-          id: feature.id,
-          event: props.event,
-          headline: props.headline || props.event,
-          description: props.description || "",
-          severity: props.severity || "Unknown",
-          urgency: props.urgency || "Unknown",
-          certainty: props.certainty || "Unknown",
-          onset: props.onset,
-          expires: props.expires,
-          senderName: props.senderName,
-          areaDesc: props.areaDesc,
-          color: getAlertColor(props.event),
-          isEmergency: isEmergencyAlert(props.event, props.headline || ""),
-        };
-      },
-    );
-
-    // Sort by severity (emergencies first)
-    alerts.sort((a, b) => {
-      if (a.isEmergency && !b.isEmergency) return -1;
-      if (!a.isEmergency && b.isEmergency) return 1;
-      return 0;
-    });
-
-    alertCache.set(cacheKey, alerts, 30); // Cache for 30 seconds
-    return alerts;
-  } catch (error) {
-    console.error("Failed to get alerts:", error);
-    return [];
-  }
+// The list and geometry endpoints share a single validated NWS snapshot.
+export function bulletin(state: string): Promise<Bulletin> {
+  if (!/^[A-Z]{2}$/.test(state)) throw Error("Invalid state");
+  const cached = alertCache.get(state) as Bulletin | null;
+  if (cached) return Promise.resolve(cached);
+  const running = pending.get(state);
+  if (running) return running;
+  const request = fetch(`${NWS_API_BASE}/alerts/active?area=${state}`, {
+    headers: { "User-Agent": USER_AGENT, Accept: "application/geo+json" },
+    signal: AbortSignal.timeout(8000),
+  }).then(async (res) => {
+    if (!res.ok) throw Error(`NWS alerts HTTP ${res.status}`);
+    const data = await res.json();
+    if (
+      !Array.isArray(data?.features) ||
+      data.features.some((f: Feature) =>
+        !f?.id || !f.properties?.event ||
+        !Number.isFinite(Date.parse(f.properties.expires))
+      )
+    ) throw Error("Invalid alert response");
+    const snapshot = { features: data.features, checked: Date.now() };
+    alertCache.set(state, snapshot, 25);
+    return snapshot;
+  }).finally(() => pending.delete(state));
+  pending.set(state, request);
+  return request;
 }
 
-export function formatAlertForTicker(alert: WeatherAlert): string {
-  return `${alert.event.toUpperCase()} - ${alert.areaDesc}`;
+// Iredell county and public forecast zone. Include county-wide alerts without geometry.
+function inIredell({ properties: p }: Feature) {
+  const codes = p.geocode?.UGC ?? [];
+  return codes.includes("NCC097") || codes.includes("NCZ036") ||
+    p.geocode?.SAME?.some((code) => code.endsWith("37097")) ||
+    p.affectedZones?.some((zone) => /\/(NCC097|NCZ036)$/.test(zone)) ||
+    /\bIredell\b/i.test(p.areaDesc ?? "");
+}
+export function countyAlerts(features: Feature[]): WeatherAlert[] {
+  const alerts = features.filter(inIredell).map((feature): WeatherAlert => {
+    const props = feature.properties;
+    return {
+      id: feature.id,
+      event: props.event,
+      headline: props.headline || props.event,
+      description: props.description || "",
+      severity: props.severity || "Unknown",
+      urgency: props.urgency || "Unknown",
+      certainty: props.certainty || "Unknown",
+      onset: props.onset,
+      expires: props.expires,
+      senderName: props.senderName,
+      areaDesc: props.areaDesc,
+      color: getAlertColor(props.event),
+      isEmergency: isEmergencyAlert(props.event, props.headline || ""),
+    };
+  });
+
+  // Sort by severity (emergencies first)
+  alerts.sort((a, b) => {
+    if (a.isEmergency && !b.isEmergency) return -1;
+    if (!a.isEmergency && b.isEmergency) return 1;
+    return 0;
+  });
+
+  return alerts;
 }
