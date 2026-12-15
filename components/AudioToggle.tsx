@@ -1,3 +1,4 @@
+import { audioAlerts } from "@/lib/audio-alerts.ts";
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 
@@ -10,11 +11,7 @@ export function AudioToggle({ onToggle }: AudioToggleProps) {
   const hasInteracted = useSignal(false);
 
   useEffect(() => {
-    // Load preference from localStorage
-    if (typeof localStorage !== "undefined") {
-      const saved = localStorage.getItem("audio-alerts-enabled");
-      enabled.value = saved === "true";
-    }
+    enabled.value = audioAlerts.loadPreference();
   }, []);
 
   const toggle = () => {
@@ -24,10 +21,6 @@ export function AudioToggle({ onToggle }: AudioToggleProps) {
     }
 
     enabled.value = !enabled.value;
-
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("audio-alerts-enabled", String(enabled.value));
-    }
 
     onToggle(enabled.value);
   };

@@ -52,9 +52,7 @@ class AudioAlertSystem {
       this.audioContext = new AudioContext();
     }
     this.enabled = true;
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("audio-alerts-enabled", "true");
-    }
+    this.savePreference();
   }
 
   /**
@@ -62,9 +60,7 @@ class AudioAlertSystem {
    */
   disable(): void {
     this.enabled = false;
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("audio-alerts-enabled", "false");
-    }
+    this.savePreference();
   }
 
   /**
@@ -74,14 +70,19 @@ class AudioAlertSystem {
     return this.enabled;
   }
 
+  private savePreference() {
+    try {
+      localStorage.setItem("audio-alerts-enabled", String(this.enabled));
+    } catch { /* Storage blocked. Keep the in-memory preference. */ }
+  }
+
   /**
    * Load saved preference from localStorage
    */
   loadPreference(): boolean {
-    if (typeof localStorage !== "undefined") {
-      const saved = localStorage.getItem("audio-alerts-enabled");
-      this.enabled = saved === "true";
-    }
+    try {
+      this.enabled = localStorage.getItem("audio-alerts-enabled") === "true";
+    } catch { /* Storage blocked. Keep the in-memory preference. */ }
     return this.enabled;
   }
 

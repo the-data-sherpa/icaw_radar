@@ -65,6 +65,26 @@ observation times when available, request durations, tile failures and
 recoveries. These diagnostics reset on reload and stay in the browser. Use
 **Retry** beside an affected feed to check it again.
 
+**Alerts → Radar reliability** keeps the last 30 radar visits in this browser.
+Each page that requests radar tiles counts once. The panel separates visits with
+tile errors (including preloaded playback frames) from visits where missing or
+delayed coverage affected the displayed frame. It shows how many automatic tile
+retries succeeded and the ten most recent issues and recoveries. Elapsed tile
+times include the retry delay. **Clear radar history** deletes the saved
+summaries. If browser storage is unavailable the panel covers only the current
+page. Nothing in this history is uploaded.
+
+Both maps retry an affected IEM radar tile once after a short delay for network
+errors, timeouts, HTTP 408 or 5xx responses and malformed PNGs. Pending coverage
+after 12 seconds is marked delayed. Each request has an 18-second limit. A late
+image can restore coverage automatically. Playback waits for a complete frame.
+Use **Retry** if images are still missing.
+
+**Check provider** calls `/api/radar/provider` to test one current Statesville
+image from the server. The server reuses the result for up to one minute. A
+successful check can help narrow a connection problem, but other areas, older
+frames or the visitor’s connection may still fail.
+
 Radar times are estimated from the tile service's five-minute offsets. The map
 checks whether visible tiles loaded. That check cannot establish the scan time
 or tell whether a successfully delivered transparent image is accurate. The

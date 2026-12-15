@@ -1,3 +1,5 @@
+import { radarProtocolUrl, retrying } from "@/lib/radar-tiles.ts";
+import { logIssue } from "@/lib/radar-history.ts";
 import { createWeatherLayer } from "@/lib/leaflet-basemap.ts";
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
@@ -17,6 +19,7 @@ import {
   productUrls,
   regionalStatus,
   selectedIndex,
+  type TileCounts,
   titles,
   trackTiles,
 } from "@/lib/imagery.ts";
@@ -34,6 +37,10 @@ export function useRadar(map: MapApi, leaf: boolean, reduceMotion: boolean) {
   const animationSpeed = useSignal(1);
   const retry = useSignal(0);
   const state = useSignal<Coverage>("loading");
+  const counts = useSignal<TileCounts>();
+  const incident = useRef<
+    { key: string; at: number; slow: boolean; manual: number } | null
+  >(null);
   const background = useSignal<Coverage>("loading");
   const layers = useRef(
     new Map<
@@ -42,6 +49,7 @@ export function useRadar(map: MapApi, leaf: boolean, reduceMotion: boolean) {
         display: (alpha: number) => void;
         dispose: () => void;
         status: Coverage;
+        counts?: TileCounts;
       }
     >(),
   );
@@ -85,7 +93,11 @@ export function useRadar(map: MapApi, leaf: boolean, reduceMotion: boolean) {
             maxZoom: 19,
           });
         } else {
-          map.addSource(id, { type: "raster", tiles: [url], tileSize: 256 });
+          map.addSource(id, {
+            type: "raster",
+            tiles: [product === "radar" ? radarProtocolUrl(url) : url],
+            tileSize: 256,
+          });
           source = map.getSource(id);
           map.addLayer({
             id: id + "-layer",
@@ -104,10 +116,14 @@ export function useRadar(map: MapApi, leaf: boolean, reduceMotion: boolean) {
           source,
           leaf,
           (leaf ? "Leaflet " : "MapLibre ") + titles[product],
-          (status) => {
+          (status, details) => {
             if (!item) return;
             item.status = status;
-            if (current.current === id) state.value = status;
+            item.counts = details;
+            if (current.current === id) {
+              counts.value = details;
+              state.value = status;
+            }
           },
           () => opacity !== -1,
         );
@@ -119,6 +135,7 @@ export function useRadar(map: MapApi, leaf: boolean, reduceMotion: boolean) {
             opacity = value;
             if (hidden) {
               this.status = "loading";
+              this.counts = undefined;
               tracker.reset();
             }
             if (leaf) {
@@ -156,7 +173,10 @@ export function useRadar(map: MapApi, leaf: boolean, reduceMotion: boolean) {
         layers.current.set(id, item);
       }
       item.display(alpha);
-      if (alpha > 0) state.value = item.status;
+      if (alpha > 0) {
+        counts.value = item.counts;
+        state.value = item.status;
+      }
     }
     // Only the requested image loads at startup. Once ready, warm one frame ahead.
     show(key, product === "radar" ? 0.7 : 0.8);
@@ -192,6 +212,47 @@ export function useRadar(map: MapApi, leaf: boolean, reduceMotion: boolean) {
     generation,
     radar.failed.value,
   ]);
+  // Count only gaps on the displayed frame, never a prefetched frame.
+  useEffect(() => {
+    const details = counts.peek();
+    const status = state.peek();
+    const frame = frames.peek()[idx];
+    const prior = incident.current;
+    if (prior && prior.key !== key) incident.current = null;
+    if (product !== "radar" || !details || !frame || status === "loading") {
+      return;
+    }
+    const at = Date.now();
+    const metadata = {
+      at,
+      minutes: frame.minutesAgo,
+      engine: leaf ? "Leaflet" as const : "MapLibre" as const,
+    };
+    if (status === "ready") {
+      if (incident.current) {
+        logIssue({
+          ...metadata,
+          elapsed: at - incident.current.at,
+          reason: retry.peek() !== incident.current.manual
+            ? "Manual retry"
+            : "Frame ready",
+          outcome: "Coverage restored",
+        });
+        incident.current = null;
+      }
+      return;
+    }
+    const slow = details.pending > 0 && !details.failed;
+    if (incident.current?.slow === slow) return;
+    incident.current = { key, at, slow, manual: retry.peek() };
+    logIssue({
+      ...metadata,
+      elapsed: details.elapsed,
+      reason:
+        `${details.ok} loaded · ${details.failed} failed · ${details.pending} pending`,
+      outcome: slow ? "Still loading" : "Incomplete",
+    });
+  }, [key, state.value, counts.value]);
   function handleFrameChange(n: number) {
     isPlaying.value = false;
     frameIndex.value = Math.max(0, Math.min(frames.value.length - 1, n));
@@ -206,6 +267,7 @@ export function useRadar(map: MapApi, leaf: boolean, reduceMotion: boolean) {
     activeLayer,
     state,
     background,
+    counts,
     retry,
     handleStepBack,
     handleStepForward,
@@ -219,7 +281,10 @@ export function RadarTime({ view }: { view: View }) {
   const state = view.state.value;
   return (
     <div class="radar-timestamp">
-      {state === "unavailable"
+      {state !== "ready" && view.counts.value?.pending &&
+          !view.counts.value.failed
+        ? "Loading…"
+        : state === "unavailable"
         ? titles[product] + " offline"
         : product !== "radar"
         ? titles[product]
@@ -235,6 +300,28 @@ export function RadarTime({ view }: { view: View }) {
         )}
     </div>
   );
+}
+function coverageMessage(view: View) {
+  const product = view.activeLayer.value;
+  const state = view.state.value;
+  const details = view.counts.value;
+  const minutes = view.frames.value[view.frameIndex.value]?.minutesAgo ?? 0;
+  const automatic = product === "radar" && retrying.value[minutes] > 0;
+  if (state === "loading") {
+    return automatic
+      ? "Retrying radar tiles…"
+      : "Loading " + titles[product].toLowerCase() + "…";
+  }
+  if (product === "radar" && details?.pending && !details.failed) {
+    return automatic
+      ? "Radar delayed · retrying…"
+      : "Radar delayed · still loading…";
+  }
+  const label = titles[product] +
+    (state === "partial" ? " incomplete" : " unavailable");
+  if (product !== "radar" || !details?.failed) return label;
+  return label + " · " + details.failed +
+    (details.failed === 1 ? " tile failed" : " tiles failed");
 }
 export function RadarStatus(
   { view, ready, showWind, showZones, showReports, showLightning }: {
@@ -267,17 +354,14 @@ export function RadarStatus(
         (product !== "radar" || view.frames.value.length > 0) &&
         (
           <span role="status">
-            {state === "loading"
-              ? "Loading " + titles[product].toLowerCase() + "…"
-              : (
-                <>
-                  {titles[product]}{" "}
-                  {state === "partial" ? "incomplete" : "unavailable"}{" "}
-                  <button type="button" onClick={() => view.retry.value++}>
-                    Retry
-                  </button>
-                </>
-              )}
+            {coverageMessage(view)} {state !== "loading" && (
+              <button
+                type="button"
+                onClick={() => view.retry.value++}
+              >
+                Retry
+              </button>
+            )}
           </span>
         )}
       {showZones && <FeedStatus feed={zones} />}

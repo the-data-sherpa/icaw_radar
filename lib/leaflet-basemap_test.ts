@@ -1,4 +1,7 @@
-import { createCartoLeafletLayer } from "./leaflet-basemap.ts";
+import {
+  createCartoLeafletLayer,
+  createWeatherLayer,
+} from "./leaflet-basemap.ts";
 
 function equal(actual: unknown, expected: unknown): void {
   if (actual !== expected) {
@@ -102,5 +105,55 @@ Deno.test("Leaflet tile aborted while decoding releases its object URL once", as
     globalThis.fetch = originalFetch;
     (globalThis as { document?: unknown }).document = originalDocument;
     URL.revokeObjectURL = originalRevoke;
+  }
+});
+
+Deno.test("A single 503 on a radar tile recovers without a layer reload", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDocument = (globalThis as { document?: unknown }).document;
+  const requests: RequestInit[] = [];
+  let result = "pending";
+  globalThis.fetch = (_input, init) => {
+    requests.push(init ?? {});
+    return Promise.resolve(
+      requests.length === 1
+        ? new Response(null, { status: 503 })
+        : new Response(
+          Uint8Array.from(
+            atob(
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            ),
+            (c) => c.charCodeAt(0),
+          ),
+          { headers: { "Content-Type": "image/png" } },
+        ),
+    );
+  };
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({
+      onload: null as null | (() => void),
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      },
+    }),
+  };
+  try {
+    const layer = createWeatherLayer(
+      createFakeLeaflet(),
+      "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png",
+      {},
+    );
+    layer.createTile({ x: 1, y: 2, z: 3 }, (error: Error | null) => {
+      result = error ? "failed" : "loaded";
+    });
+    for (let i = 0; i < 100 && result === "pending"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    equal(result, "loaded");
+    equal(requests.length, 2);
+    equal(requests[1].cache, "reload");
+  } finally {
+    globalThis.fetch = originalFetch;
+    (globalThis as { document?: unknown }).document = originalDocument;
   }
 });

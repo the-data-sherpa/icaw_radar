@@ -1,3 +1,4 @@
+import { RadarReliability } from "@/components/RadarReliability.tsx";
 import { useEffect, useRef } from "preact/hooks";
 import { useSignal } from "@preact/signals";
 import { audioAlerts } from "@/lib/audio-alerts.ts";
@@ -143,6 +144,7 @@ export default function AlertOverlay(
                 )}
               </article>
             ))}
+            <RadarReliability />
             <Diagnostics />
           </dialog>
         </>

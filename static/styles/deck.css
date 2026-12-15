@@ -2015,3 +2015,48 @@ html.web .alert-tooltip {
     max-width: calc(100vw - 82px);
   }
 }
+
+html.web .radar-history {
+  border-top: 1px solid #374e66;
+  margin-top: 14px;
+  font-size: 14px;
+}
+html.web .radar-history dl {
+  padding: 10px 12px;
+  background: #19283c;
+  border-radius: 8px;
+}
+html.web .radar-history dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+}
+html.web .radar-history dd {
+  margin: 0;
+  color: #9bdfff;
+  font-weight: 600;
+  text-align: right;
+  flex-shrink: 0;
+  max-width: 43%;
+}
+html.web .radar-history h3 {
+  font-size: 15px;
+  margin: 16px 0 4px;
+}
+html.web .radar-history ol {
+  padding: 0;
+  list-style: none;
+}
+html.web .radar-history li {
+  padding: 8px 0;
+  border-top: 1px solid #374e66;
+}
+html.web .radar-history li div {
+  color: #bfd0e5;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+html.web .radar-history button {
+  min-height: 44px;
+}

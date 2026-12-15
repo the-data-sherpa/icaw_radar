@@ -1,3 +1,4 @@
+import { registerRadarProtocol } from "@/lib/radar-tiles.ts";
 import {
   layerStatus,
   RadarStatus,
@@ -550,6 +551,7 @@ function MapLibreRadarMap(
     const started = Date.now();
     let map;
     try {
+      registerRadarProtocol(maplibregl);
       map = new maplibregl.Map({
         container: mapContainer.current!,
         style: getBaseMapStyle(),

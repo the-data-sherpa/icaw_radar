@@ -1,3 +1,5 @@
+import { radarPrefix } from "./radar-service.ts";
+import { fetchRadarTile } from "./radar-tiles.ts";
 interface TileCoords {
   x: number;
   y: number;
@@ -51,13 +53,19 @@ function createTiles(
       };
       pending.set(tile, cleanup);
 
-      fetch(this.getTileUrl(coords), {
-        cache,
-        signal: controller.signal,
-      }).then((response) => {
-        if (!response.ok) throw new Error("Map tile unavailable");
-        return response.blob();
-      }).then((blob) => {
+      const request = this.getTileUrl(coords);
+      const image = request.startsWith(radarPrefix)
+        ? fetchRadarTile(request, controller.signal, "Leaflet").then((
+          { data },
+        ) => new Blob([data], { type: "image/png" }))
+        : fetch(request, {
+          cache,
+          signal: controller.signal,
+        }).then((response) => {
+          if (!response.ok) throw new Error("Map tile unavailable");
+          return response.blob();
+        });
+      image.then((blob) => {
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
         tile.onload = () => {

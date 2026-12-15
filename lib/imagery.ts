@@ -58,19 +58,25 @@ function visible({ x, y, z }: Coord, map: MapApi) {
   return lon(x) < b.getEast() && lon(x + 1) > b.getWest() &&
     lat(y) > b.getSouth() && lat(y + 1) < b.getNorth();
 }
+export type TileCounts = {
+  ok: number;
+  failed: number;
+  pending: number;
+  elapsed: number;
+};
 export function trackTiles(
   map: MapApi,
   layer: MapApi,
   leaf: boolean,
   name: string,
-  notify: (state: Coverage) => void,
+  notify: (state: Coverage, counts: TileCounts) => void,
   active = () => true,
 ) {
   const entries = new Map<string, Entry>();
   const events = leaf
     ? ["tileloadstart", "tileload", "tileerror", "tileunload", "tileabort"]
     : ["dataloading", "data", "error", "dataabort"];
-  let start = Date.now(), last = "", timer = 0, frame = 0;
+  let start = Date.now(), last = "", lastCounts = "", timer = 0, frame = 0;
   const check = () => {
     frame = 0;
     if (!active()) return;
@@ -94,16 +100,23 @@ export function trackTiles(
       );
     }
     const result = coverage(ok, failed, pending, Date.now() - start >= 12000);
-    if (result === last) return;
+    const change = result !== last;
+    const summary = `${ok} loaded · ${failed} failed · ${pending} pending`;
+    if (
+      !change &&
+      (result === "loading" || result === "ready" || summary === lastCounts)
+    ) return;
+    lastCounts = summary;
     last = result;
-    notify(result);
+    notify(result, { ok, failed, pending, elapsed: Date.now() - start });
+    if (!change) return;
     if (result !== "loading") {
       record(
         name,
         result,
         start,
         result === "ready" ? Date.now() : undefined,
-        `${ok} loaded · ${failed} failed · ${pending} pending`,
+        summary,
         failed,
       );
     }

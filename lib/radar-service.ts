@@ -1,5 +1,15 @@
 import { CARTO_ATTRIBUTION, getCartoTiles } from "./basemap.ts";
 
+export const radarPrefix =
+  "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-";
+
+export function isPng(data: ArrayBuffer) {
+  const bytes = new Uint8Array(data);
+  return bytes.length >= 45 &&
+    [137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => bytes[i] === b) &&
+    [73, 69, 78, 68].every((b, i) => bytes[bytes.length - 8 + i] === b);
+}
+
 // IEM NEXRAD tile URL suffixes for time offsets
 // Each suffix represents a 5-minute interval going back in time
 const RADAR_SUFFIXES = [
@@ -39,8 +49,7 @@ export function getRadarFrames(): RadarFrame[] {
       id: `frame-${index}`,
       suffix,
       minutesAgo,
-      tileUrl:
-        `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-${suffix}/{z}/{x}/{y}.png`,
+      tileUrl: `${radarPrefix}${suffix}/{z}/{x}/{y}.png`,
       timestamp: frameTime.toISOString(),
     };
   });
@@ -52,7 +61,7 @@ export function getRadarTileUrl(
   x: number,
   y: number,
 ): string {
-  return `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-${suffix}/${z}/${x}/${y}.png`;
+  return `${radarPrefix}${suffix}/${z}/${x}/${y}.png`;
 }
 
 // Get the base map style for MapLibre (CARTO Dark)
